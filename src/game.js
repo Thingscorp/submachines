@@ -9,6 +9,8 @@ const rightJet = document.getElementById('rightJet');
 function Buoy(x, y) {
     this.x = x;
     this.y = y;
+    this.deployX = x; // Deployed position: open-chain organization never moves a buoy more than 12px from here
+    this.deployY = y;
     this.vx = 0;  // Velocity x
     this.vy = 0;  // Velocity y
     this.radius = 8;   // Width of the cylinder
@@ -17,9 +19,35 @@ function Buoy(x, y) {
     this.shadowColor = 'darkblue';
     this.deployTime = Date.now(); // Track when buoy was deployed
     this.collisionImmunity = 1000; // 1 second of collision immunity
+    // Thruster activity, render-only: timestamps of the last firing of the
+    // top and bottom thrusters. Written by the physics paths, read by draw.
+    // Never feeds back into any force, so physics is unchanged.
+    this.thrustTopAt = 0;
+    this.thrustBottomAt = 0;
+
+    // Record which top/bottom thruster fired for a thrust impulse (tx, ty).
+    // Exhaust exits opposite the push, so a downward push means the top
+    // thruster fired and an upward push means the bottom one did. Render-only.
+    this.markThrust = function(tx, ty) {
+        const now = Date.now();
+        if (ty > THRUST_PUFF_MIN) {
+            this.thrustTopAt = now;
+        } else if (ty < -THRUST_PUFF_MIN) {
+            this.thrustBottomAt = now;
+        }
+    };
 
     this.draw = function(ctx) {
         // Draw cylindrical buoy with 3D effect
+
+        // Buoy body color reports chain state (Jun 2025 session rendering
+        // guidance): orange while the chain is open, green once it is
+        // closed, yellow for the tow target buoy while towing. Towing takes
+        // precedence over closed. Render-only: no physics reads this.
+        let bodyColor = chainClosed ? 'green' : 'orange';
+        if (isTowing && towBuoy === this) {
+            bodyColor = 'yellow';
+        }
         
         // Bottom ellipse (shadow)
         ctx.beginPath();
@@ -28,13 +56,13 @@ function Buoy(x, y) {
         ctx.fill();
         
         // Main cylinder body
-        ctx.fillStyle = this.color;
+        ctx.fillStyle = bodyColor;
         ctx.fillRect(this.x - this.radius, this.y - this.height/2, this.radius * 2, this.height);
         
         // Top ellipse (highlight)
         ctx.beginPath();
         ctx.ellipse(this.x, this.y - this.height/2, this.radius, this.radius/3, 0, 0, 2 * Math.PI);
-        ctx.fillStyle = this.color;
+        ctx.fillStyle = bodyColor;
         ctx.fill();
         
         // Top highlight for 3D effect
@@ -42,6 +70,60 @@ function Buoy(x, y) {
         ctx.ellipse(this.x, this.y - this.height/2, this.radius, this.radius/3, 0, 0, 2 * Math.PI);
         ctx.fillStyle = 'lightblue';
         ctx.fill();
+
+        // Thruster housings: small triangles at the top and bottom of the
+        // buoy (from Russ's sketch), along the buoy's vertical axis.
+        const hw = this.radius * 0.55; // half-width of the housing base
+        const hh = 7; // housing height
+        ctx.fillStyle = '#3a3a42';
+        ctx.beginPath();
+        ctx.moveTo(this.x - hw, this.y - this.height/2 - 1);
+        ctx.lineTo(this.x + hw, this.y - this.height/2 - 1);
+        ctx.lineTo(this.x, this.y - this.height/2 - 1 - hh);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(this.x - hw, this.y + this.height/2 + 1);
+        ctx.lineTo(this.x + hw, this.y + this.height/2 + 1);
+        ctx.lineTo(this.x, this.y + this.height/2 + 1 + hh);
+        ctx.closePath();
+        ctx.fill();
+
+        // Exhaust puffs: a short puff on the firing side that fades within
+        // 200ms after the thruster last fired. Render-only, reads timestamps.
+        const now = Date.now();
+        let age = now - this.thrustTopAt;
+        if (age < 200) {
+            const life = 1 - age / 200;
+            const tipY = this.y - this.height/2 - 1 - hh;
+            const len = 8 + 12 * life;
+            ctx.save();
+            ctx.globalAlpha = 0.8 * life;
+            ctx.fillStyle = '#ffcf7a';
+            ctx.beginPath();
+            ctx.moveTo(this.x - hw * 0.7, tipY);
+            ctx.lineTo(this.x + hw * 0.7, tipY);
+            ctx.lineTo(this.x, tipY - len);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+        }
+        age = now - this.thrustBottomAt;
+        if (age < 200) {
+            const life = 1 - age / 200;
+            const tipY = this.y + this.height/2 + 1 + hh;
+            const len = 8 + 12 * life;
+            ctx.save();
+            ctx.globalAlpha = 0.8 * life;
+            ctx.fillStyle = '#ffcf7a';
+            ctx.beginPath();
+            ctx.moveTo(this.x - hw * 0.7, tipY);
+            ctx.lineTo(this.x + hw * 0.7, tipY);
+            ctx.lineTo(this.x, tipY + len);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+        }
     };
 
     this.applyThrusters = function(center, desiredR) {
@@ -65,14 +147,21 @@ function Buoy(x, y) {
             
             // Limit thrust magnitude
             const thrustMag = Math.sqrt(thrustX * thrustX + thrustY * thrustY);
+            let effX = thrustX;
+            let effY = thrustY;
             if (thrustMag > 0.5) { // Max thrust limit
                 const scale = 0.5 / thrustMag;
                 this.vx += thrustX * scale;
                 this.vy += thrustY * scale;
+                effX = thrustX * scale;
+                effY = thrustY * scale;
             } else {
                 this.vx += thrustX;
                 this.vy += thrustY;
             }
+            // Render-only thruster activity note: records side and time,
+            // never alters the force above.
+            this.markThrust(effX, effY);
         }
         
         // Apply drag
@@ -113,6 +202,25 @@ let settleRadius = 0;
 let prevBoatDistanceToCenter = 0;
 let boatIsInsideCircle = false;
 
+// Mini-cannon ammo and in-flight ball bearings (Russ's Jun 2025 boat
+// design). Top-level globals like the rest of the game state so qa/e2e.mjs
+// can read them; var at top level also exposes window.ammo/window.bearings.
+var ammo = 12; // bearings left in the glass chamber; full is 12
+var bearings = []; // in-flight bearings: {x, y, vx, vy, traveled}
+const CANNON_FULL_AMMO = 12;
+const BEARING_SPEED = 7; // px per frame along the boat's heading
+const BEARING_MAX_RANGE = 420; // px of straight travel before despawn
+
+// Garage-door refill hatch (Russ's Jun 2025 boat design): C toggles the
+// hatch open, and bearings load through it while the boat is nearly
+// stopped. Top-level globals like ammo so qa/e2e.mjs can read them.
+var hatchOpen = false; // C toggles this; auto-close on full or speedup
+var hatchSlide = 0; // 0 = panel shut over the opening, 1 = panel slid aside
+var hatchLoadAcc = 0; // ms accumulated toward the next bearing load
+const REFILL_LOAD_MS = 150; // one bearing per 150ms while open and stopped
+const REFILL_SPEED_LIMIT = 0.35; // px/frame: below this the boat is nearly stopped
+let lastFrameMs = 0; // previous update() timestamp, for frame dt
+
 // Keyboard state tracking
 let keys = {
     w: false,
@@ -121,11 +229,11 @@ let keys = {
     d: false
 };
 
-// Helper functions
+// Helper functions: thin aliases over the pure math in src/geometry.js
+// (loaded via a script tag before game.js). The names stay as page globals
+// because qa/e2e.mjs reads dist, circleCenter and chainRadius from the page.
 function dist(a, b) {
-    const dx = a.x - b.x;
-    const dy = a.y - b.y;
-    return Math.sqrt(dx * dx + dy * dy);
+    return SubGeo.dist(a, b);
 }
 
 function resetGame() {
@@ -149,6 +257,15 @@ function resetGame() {
     prevBoatDistanceToCenter = 0;
     boatIsInsideCircle = false;
     
+    // Reset cannon ammo and clear in-flight bearings
+    ammo = CANNON_FULL_AMMO;
+    bearings = [];
+    
+    // Reset the refill hatch: shut, panel closed, load timer zeroed
+    hatchOpen = false;
+    hatchSlide = 0;
+    hatchLoadAcc = 0;
+    
     // Reset controls
     if (leftJet && rightJet) {
         leftJet.value = 0;
@@ -169,83 +286,88 @@ function resetGame() {
 }
 
 function circleCenter(buoys) {
-    if (buoys.length === 0) return { x: canvas.width / 2, y: canvas.height / 2 };
-    
-    let sumX = 0, sumY = 0;
-    let validBuoys = 0;
-    
-    for (let i = 0; i < buoys.length; i++) {
-        // Only include buoys that are on screen
-        if (buoys[i].x >= 0 && buoys[i].x <= canvas.width && 
-            buoys[i].y >= 0 && buoys[i].y <= canvas.height) {
-            sumX += buoys[i].x;
-            sumY += buoys[i].y;
-            validBuoys++;
-        }
-    }
-    
-    if (validBuoys === 0) return { x: canvas.width / 2, y: canvas.height / 2 };
-
-    return {
-        x: sumX / validBuoys,
-        y: sumY / validBuoys
-    };
+    return SubGeo.circleCenter(buoys, { width: canvas.width, height: canvas.height });
 }
 
-// Radius of the circle the chain forms: its perimeter divided by 2 * PI.
-// (The old code used buoys.length * BUOY_SPACING directly as the radius,
-// which is 2 * PI times too large and grew past the canvas size.)
 function chainRadius(buoys) {
-    if (buoys.length < 2) return 0;
-
-    let perimeter = 0;
-    for (let i = 1; i < buoys.length; i++) {
-        perimeter += dist(buoys[i - 1], buoys[i]);
-    }
-    if (chainClosed) {
-        perimeter += dist(buoys[buoys.length - 1], buoys[0]);
-    }
-
-    return perimeter / (2 * Math.PI);
+    return SubGeo.chainRadius(buoys, chainClosed);
 }
 
-// Is a point inside the closed chain? Ray-cast against the buoy polygon,
-// plus a 45px margin at the ring itself: the boat deploys the closing buoy
-// from the ring (its center is always ~36px from the buoy it just dropped),
-// so "on the ring" must count as inside or the tow hook never arms.
 function isInsideChain(point, buoys) {
-    for (let i = 0; i < buoys.length; i++) {
-        if (dist(point, buoys[i]) < 45) return true;
-    }
+    return SubGeo.isInsideChain(point, buoys);
+}
 
-    let inside = false;
-    for (let i = 0, j = buoys.length - 1; i < buoys.length; j = i++) {
-        const xi = buoys[i].x, yi = buoys[i].y;
-        const xj = buoys[j].x, yj = buoys[j].y;
-        if ((yi > point.y) !== (yj > point.y) &&
-            point.x < (xj - xi) * (point.y - yi) / (yj - yi) + xi) {
-            inside = !inside;
+function closingThreshold(buoys) {
+    return SubGeo.closingThreshold(buoys, BUOY_SPACING * 1.5);
+}
+
+// Open-chain organization (Russ's Jun 3 2025 spec: buoys self-organize
+// while the chain is laid, without wrecking the sailed path).
+const LAY_SPRING = 0.025; // gentle gap-evening gain; damped below for stability
+const LAY_MAX_OFFSET = 12; // px from the deployed position, the open-chain contract
+const THRUST_PUFF_MIN = 0.004; // vertical impulse below this shows no puff; render-only filter
+
+// Even each interior buoy's two neighbor gaps toward their mean. Ends keep
+// their deployed spots: they anchor the sailed path, so the single-neighbor
+// ends get no spring of their own. No centroid or ring forces here.
+function organizeOpenChain(buoys) {
+    for (let i = 1; i < buoys.length - 1; i++) {
+        const b = buoys[i];
+        const prev = buoys[i - 1];
+        const next = buoys[i + 1];
+        const g1 = dist(b, prev);
+        const g2 = dist(b, next);
+        // Unit vector along the chain from the previous to the next buoy.
+        // Shifting the buoy along it by (g2 - g1) / 2 grows g1 and shrinks
+        // g2 by the same amount, evening both toward their mean.
+        let ux = next.x - prev.x;
+        let uy = next.y - prev.y;
+        const ul = Math.sqrt(ux * ux + uy * uy);
+        if (ul < 0.001) continue;
+        ux /= ul;
+        uy /= ul;
+        const shift = (g2 - g1) * 0.5 * LAY_SPRING;
+        b.vx += ux * shift;
+        b.vy += uy * shift;
+        // Render-only thruster activity note: records side and time,
+        // never alters the velocity above.
+        b.markThrust(ux * shift, uy * shift);
+    }
+    // Drag and integrate, mirroring applyThrusters' stability bounds
+    for (let i = 0; i < buoys.length; i++) {
+        const b = buoys[i];
+        b.vx *= 0.9;
+        b.vy *= 0.9;
+        const velMag = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
+        if (velMag > 0.5) {
+            const scale = 0.5 / velMag;
+            b.vx *= scale;
+            b.vy *= scale;
+        }
+        b.x += b.vx;
+        b.y += b.vy;
+    }
+}
+
+// Clamp a buoy's total offset from its deployed position. Runs after all
+// forces so neither the spring nor a collision shove can break the contract.
+function clampBuoyToDeployed(buoy) {
+    const dx = buoy.x - buoy.deployX;
+    const dy = buoy.y - buoy.deployY;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    if (d > LAY_MAX_OFFSET) {
+        const scale = LAY_MAX_OFFSET / d;
+        buoy.x = buoy.deployX + dx * scale;
+        buoy.y = buoy.deployY + dy * scale;
+        // Kill outward velocity so the buoy does not fight the clamp
+        const nx = dx / d;
+        const ny = dy / d;
+        const outward = buoy.vx * nx + buoy.vy * ny;
+        if (outward > 0) {
+            buoy.vx -= outward * nx;
+            buoy.vy -= outward * ny;
         }
     }
-    return inside;
-}
-
-// The chain closes when the gap between its first and last buoys is
-// smaller than a normal gap in this same chain. Segment length depends
-// on boat speed and how often the player deploys, so a fixed threshold
-// (the original BUOY_SPACING * 1.5 = 30) was tighter than the boat's own
-// collision footprint and unreachable in real play. Floor stays at 30 so
-// dense, slow chains behave as originally designed.
-function closingThreshold(buoys) {
-    if (buoys.length < 2) return BUOY_SPACING * 1.5;
-
-    let total = 0;
-    for (let i = 1; i < buoys.length; i++) {
-        total += dist(buoys[i - 1], buoys[i]);
-    }
-    const averageGap = total / (buoys.length - 1);
-
-    return Math.max(BUOY_SPACING * 1.5, averageGap * 0.9);
 }
 
 // Load assets
@@ -304,18 +426,128 @@ draw: function() {
         ctx.save();
         ctx.translate(this.x, this.y);
         ctx.rotate(this.angle);
+        // White armored hull (Jun 2025 mini battle boat): the same 66x72
+        // outline as before, plated white with a dark armor rim.
         ctx.beginPath();
         ctx.moveTo(-this.width / 2, this.height / 2);
         ctx.lineTo(this.width / 2, this.height / 2);
-        ctx.lineTo(this.width / 2, -this.height / 2 + 20);  // Adjust offset
+        ctx.lineTo(this.width / 2, -this.height / 2 + 20);
         ctx.lineTo(0, -this.height / 2);
-        ctx.lineTo(-this.width / 2, -this.height / 2 + 20); // Adjust offset
+        ctx.lineTo(-this.width / 2, -this.height / 2 + 20);
         ctx.closePath();
-        ctx.fillStyle = 'brown';
+        ctx.fillStyle = '#f4f6f8';
         ctx.fill();
-        ctx.fillStyle = 'gray';
-        ctx.fillRect(-this.width / 2, this.height / 2 - 5, 5, 5);   // Adjust size and offset
+        ctx.strokeStyle = '#7d8890';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        // Armored deck: an inset plate with seam lines between armor panels.
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(-this.width / 2 + 5, this.height / 2 - 5);
+        ctx.lineTo(this.width / 2 - 5, this.height / 2 - 5);
+        ctx.lineTo(this.width / 2 - 5, -this.height / 2 + 24);
+        ctx.lineTo(0, -this.height / 2 + 5);
+        ctx.lineTo(-this.width / 2 + 5, -this.height / 2 + 24);
+        ctx.closePath();
+        ctx.fillStyle = '#e3e8ed';
+        ctx.fill();
+        ctx.strokeStyle = '#b9c2c9';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+        // Deck plate seams split the deck into three armor plates.
+        ctx.beginPath();
+        ctx.moveTo(-28, -14);
+        ctx.lineTo(28, -14);
+        ctx.moveTo(-28, 24);
+        ctx.lineTo(28, 24);
+        ctx.strokeStyle = '#c3ccd3';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        // Forward mini-cannon (Jun 2025 boat design): turret at the bow with
+        // the barrel running straight up the local -y axis, which is the
+        // bow heading fireCannon() fires along (angle minus PI/2).
+        ctx.fillStyle = '#39404a';
+        ctx.fillRect(-3, -this.height / 2 + 1, 6, 12);
+        ctx.fillStyle = '#20252b';
+        ctx.fillRect(-4, -this.height / 2 + 1, 8, 3);
+        ctx.beginPath();
+        ctx.arc(0, -23, 8, 0, 2 * Math.PI);
+        ctx.fillStyle = '#39404a';
+        ctx.fill();
+        ctx.strokeStyle = '#20252b';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, -23, 4, 0, 2 * Math.PI);
+        ctx.fillStyle = '#5d6670';
+        ctx.fill();
+        // Stern jet exhaust blocks at the hull corners.
+        ctx.fillStyle = '#3d444b';
+        ctx.fillRect(-this.width / 2, this.height / 2 - 5, 5, 5);
         ctx.fillRect(this.width / 2 - 5, this.height / 2 - 5, 5, 5);
+
+        // Glass ammo chamber on deck (Russ's Jun 2025 boat design): a
+        // translucent rounded box holding one small circle per bearing left.
+        // Spent slots stay as faint outlines so the chamber visibly depletes.
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(-22, -12, 44, 36, 6);
+        ctx.fillStyle = 'rgba(170, 215, 235, 0.35)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(80, 120, 140, 0.7)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        const slotX = [-15, -5, 5, 15];
+        const slotY = [-5, 5, 15];
+        for (let row = 0; row < 3; row++) {
+            for (let col = 0; col < 4; col++) {
+                const idx = row * 4 + col;
+                const sx = slotX[col], sy = slotY[row];
+                if (idx < ammo) {
+                    ctx.beginPath();
+                    ctx.arc(sx, sy, 3.5, 0, 2 * Math.PI);
+                    ctx.fillStyle = '#4a4a55';
+                    ctx.fill();
+                    ctx.beginPath();
+                    ctx.arc(sx - 1, sy - 1, 1.2, 0, 2 * Math.PI);
+                    ctx.fillStyle = '#a9a9b5';
+                    ctx.fill();
+                } else {
+                    ctx.beginPath();
+                    ctx.arc(sx, sy, 3.5, 0, 2 * Math.PI);
+                    ctx.strokeStyle = 'rgba(80, 120, 140, 0.25)';
+                    ctx.lineWidth = 1;
+                    ctx.stroke();
+                }
+            }
+        }
+        ctx.restore();
+
+        // Refill hatch on deck (Russ's Jun 2025 boat design): a garage-door
+        // slider panel at the stern, just aft of the glass chamber. hatchSlide
+        // 0 covers the opening; hatchSlide 1 slides the panel aside to
+        // reveal it.
+        const hatchW = 40, hatchH = 10, hatchX = -20, hatchY = 26;
+        ctx.fillStyle = '#1d2b33';
+        ctx.fillRect(hatchX, hatchY, hatchW, hatchH);
+        ctx.strokeStyle = 'rgba(60, 90, 105, 0.8)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(hatchX, hatchY, hatchW, hatchH);
+        const hatchPanelX = hatchX + hatchSlide * hatchW;
+        ctx.fillStyle = '#8d8d96';
+        ctx.fillRect(hatchPanelX, hatchY, hatchW, hatchH);
+        ctx.strokeStyle = '#5c5c66';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(hatchPanelX, hatchY, hatchW, hatchH);
+        for (let s = 1; s < 3; s++) {
+            const slatY = hatchY + (hatchH / 3) * s;
+            ctx.beginPath();
+            ctx.moveTo(hatchPanelX, slatY);
+            ctx.lineTo(hatchPanelX + hatchW, slatY);
+            ctx.stroke();
+        }
+
         ctx.restore();
     }    
 };
@@ -342,19 +574,23 @@ function drawChain(buoys) {
     ctx.stroke();
 }
 
-function arrangeBuoysInCircle(buoys) {
-    const center_x = boat.x;
-    const center_y = boat.y;
-    const total_buoys = buoys.length;
-    const angleBetweenBuoys = 2 * Math.PI / total_buoys;
-    
-    let currentAngle = 0;
-    const radius = total_buoys * BUOY_SPACING / (2 * Math.PI);  // Circumference / 2PI, so neighbours sit BUOY_SPACING apart
+// HUD readout of chain state. Updates the page text only when the values
+// change, so the game loop does not churn the DOM every frame.
+const chainHud = document.getElementById('chainHud');
+let lastHudText = '';
 
-    for (let i = 0; i < total_buoys; i++) {
-        buoys[i].x = center_x + radius * Math.cos(currentAngle);
-        buoys[i].y = center_y + radius * Math.sin(currentAngle);
-        currentAngle += angleBetweenBuoys;
+function updateChainHud() {
+    if (!chainHud) return;
+    const sep = ' · ';
+    let text = 'Chain: ' + (chainClosed ? 'closed' : 'open') +
+        sep + 'Buoys: ' + boat.buoys.length;
+    if (chainClosed) {
+        text += sep + 'Ring radius: ' + chainRadius(boat.buoys).toFixed(1);
+    }
+    text += sep + 'Towing: ' + (isTowing ? 'yes' : 'no');
+    if (text !== lastHudText) {
+        lastHudText = text;
+        chainHud.textContent = text;
     }
 }
 
@@ -364,6 +600,53 @@ const BOAT_DRAG = 0.015;
 const ACCELERATION = 0.1;
 const MAX_SPEED = 3;
 const WATER_RESISTANCE = 0.98;
+
+// Fire one ball bearing from the bow along the boat's heading.
+// Each shot spends one ammo; firing at zero does nothing.
+function fireCannon() {
+    if (ammo <= 0) return;
+    ammo--;
+    // Bow direction is the boat's forward heading: angle minus PI/2,
+    // the same heading updateBoat uses for propulsion.
+    const dx = Math.cos(boat.angle - Math.PI / 2);
+    const dy = Math.sin(boat.angle - Math.PI / 2);
+    bearings.push({
+        x: boat.x + (boat.height / 2) * dx,
+        y: boat.y + (boat.height / 2) * dy,
+        vx: dx * BEARING_SPEED,
+        vy: dy * BEARING_SPEED,
+        traveled: 0
+    });
+}
+
+// Bearings fly straight and despawn past max range. They are render and
+// physics objects with no gameplay effect on buoys or the boat, kept away
+// from the chain and tow logic entirely.
+function updateBearings() {
+    for (let i = bearings.length - 1; i >= 0; i--) {
+        const b = bearings[i];
+        b.x += b.vx;
+        b.y += b.vy;
+        b.traveled += BEARING_SPEED;
+        if (b.traveled >= BEARING_MAX_RANGE) {
+            bearings.splice(i, 1);
+        }
+    }
+}
+
+function drawBearings() {
+    for (let i = 0; i < bearings.length; i++) {
+        const b = bearings[i];
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 4, 0, 2 * Math.PI);
+        ctx.fillStyle = '#4a4a55';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(b.x - 1, b.y - 1, 1.5, 0, 2 * Math.PI);
+        ctx.fillStyle = '#a9a9b5';
+        ctx.fill();
+    }
+}
 
 function updateBoat() {
     const leftPropulsion = parseInt(leftJet.value, 10) / 100;
@@ -415,6 +698,12 @@ function update() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     drawWater();
     
+    // Frame time for animation and accumulated timers (hatch slide, refill
+    // loading). Clamped so a slow first frame does not overshoot.
+    const nowMs = performance.now();
+    const dt = Math.min(50, lastFrameMs > 0 ? nowMs - lastFrameMs : 16.7);
+    lastFrameMs = nowMs;
+    
     // Update jets from keyboard input (only if keys are pressed)
     if (keys.w || keys.a || keys.s || keys.d) {
         updateJetsFromKeyboard();
@@ -440,6 +729,14 @@ function update() {
             for (let i = 0; i < boat.buoys.length; i++) {
                 boat.buoys[i].applyThrusters(settleCenter, settleRadius);
             }
+        }
+
+        // While the chain is open and not towing, buoys self-organize with
+        // the lay spring: interior buoys even their neighbor gaps toward
+        // their mean. Ends anchor the sailed path. No centroid or ring
+        // forces while open.
+        if (!chainClosed && !isTowing && boat.buoys.length > 1) {
+            organizeOpenChain(boat.buoys);
         }
         
         // Check if chain should close
@@ -579,25 +876,55 @@ function update() {
             boat.buoys[i].vy = pullForceY * 5;
         }
     }
-    
+
+    // Clamp open-chain buoys to their deployed positions after all forces:
+    // organization must never move a buoy more than 12px from where the
+    // player put it.
+    if (!chainClosed) {
+        for (let i = 0; i < boat.buoys.length; i++) {
+            clampBuoyToDeployed(boat.buoys[i]);
+        }
+    }
+
     boat.draw();
     
-    // Draw deployed buoys (in world coordinates, not boat coordinates)
-    for (let i = 0; i < boat.buoys.length; i++) {
-        const buoy = boat.buoys[i];
-        
-        // Highlight entire chain when towing (subtle color change)
-        if (isTowing) {
-            const originalColor = buoy.color;
-            buoy.color = 'lightblue'; // Subtle highlight for entire chain
-            buoy.draw(ctx);
-            buoy.color = originalColor;
+    // Refill hatch: while open and the boat is nearly stopped, accumulate
+    // game-loop time and load one bearing per REFILL_LOAD_MS, never past
+    // CANNON_FULL_AMMO. The hatch auto-closes when the chamber fills, when
+    // C is pressed again, or when the boat speeds up. The slide amount
+    // animates toward 1 while open and 0 while closed.
+    const boatSpeed = Math.sqrt(boat.velocityX * boat.velocityX + boat.velocityY * boat.velocityY);
+    if (hatchOpen) {
+        if (boatSpeed > REFILL_SPEED_LIMIT || ammo >= CANNON_FULL_AMMO) {
+            hatchOpen = false; // sped up or chamber full: shut the hatch
         } else {
-            buoy.draw(ctx);
+            hatchLoadAcc += dt;
+            while (hatchLoadAcc >= REFILL_LOAD_MS && ammo < CANNON_FULL_AMMO) {
+                hatchLoadAcc -= REFILL_LOAD_MS;
+                ammo++;
+            }
+            if (ammo >= CANNON_FULL_AMMO) {
+                hatchOpen = false; // just filled: shut the hatch
+            }
         }
+    }
+    const hatchTarget = hatchOpen ? 1 : 0;
+    hatchSlide += (hatchTarget - hatchSlide) * Math.min(1, dt / 120);
+    hatchSlide = Math.max(0, Math.min(1, hatchSlide));
+
+    // Draw deployed buoys (in world coordinates, not boat coordinates).
+    // Buoy body color reports chain state; draw() picks it per buoy.
+    for (let i = 0; i < boat.buoys.length; i++) {
+        boat.buoys[i].draw(ctx);
     }
     
     drawChain(boat.buoys);
+
+    // Cannon bearings: straight flight, despawn past max range.
+    updateBearings();
+    drawBearings();
+
+    updateChainHud();
     requestAnimationFrame(update);
 }
 
@@ -678,6 +1005,17 @@ document.addEventListener('keydown', function(event) {
     if (key === 'r') {  // Reset key
         event.preventDefault();
         resetGame();
+    }
+    
+    if (key === 'f') {  // Fire the mini-cannon
+        fireCannon();
+    }
+    
+    if (key === 'c') {  // Toggle the refill hatch
+        hatchOpen = !hatchOpen;
+        if (hatchOpen) {
+            hatchLoadAcc = 0;
+        }
     }
     
     // WASD controls

@@ -1,20 +1,58 @@
 # Submachines
 
-A small browser game (HTML5 canvas, plain JS). You pilot a boat over water with two jets
-(left/right sliders, or keyboard), deploy buoys behind the bow to form a chain, and close the
-chain into a circle (towing/loop mechanics).
+A small browser game (HTML5 canvas, plain JS). The game simulates Russ's submachine boats:
+RC battle boats that launch self-organizing buoy chains.
 
 ## Run
 Open `index.html` in a browser (or `python3 -m http.server` from this folder).
 
 ## Controls
-- **W / S** – both jets forward / reverse (or drag the two sliders: left and right jet)
-- **A / D** – turn: cut one jet, boost the other
-- **Space** – deploy a buoy behind the boat; when towing, Space unhooks
-- **R** – reset
 
-Deploy buoys in a loop so the first and last meet: the chain closes into a circle.
-Sail out of a closed circle to hook the nearest buoy and tow the whole chain.
+| Input | Action |
+| --- | --- |
+| W / S | Both jets forward / reverse |
+| A / D | Turn: cut one jet, boost the other |
+| Left / right sliders | Drive the two jets directly (sync with WASD) |
+| Space | Deploy a buoy behind the boat; while towing, Space unhooks |
+| F | Fire the mini-cannon (one ball bearing per press) |
+| C | Open / close the refill hatch (loads one bearing per 150ms while nearly stopped) |
+| R | Reset |
+
+## Mechanics
+
+**Jets.** Twin jet drives propel the boat, one per stern corner. Drag the two sliders,
+or use WASD (W forward, S reverse, A/D differential steering). Jet values sync between
+the sliders and the keyboard.
+
+**Deploy.** Space drops a buoy at the stern, one per press. Buoys are cylinders with
+thruster housings top and bottom.
+
+**During-lay organization.** While the chain is open, buoys self-organize: each buoy's
+thrusters gently even out the gaps to its neighbors, and no buoy ever drifts more than
+12px from the spot where it was deployed. The sailed path stays the player's.
+
+**Closing.** When the first and last buoys come within a closing threshold (a fraction
+of the chain's average gap), the chain snaps closed into a ring. The thrusters then
+tidy the ring toward a frozen target: the center and radius captured at closing time,
+so the ring settles instead of ballooning.
+
+**Towing.** Sail out of a closed circle and the boat hooks the nearest buoy and tows
+the whole chain. The boat can dive under buoys while inside the circle.
+
+**Unhook.** Space while towing drops the tow (with a short re-hook immunity).
+
+**Cannon and refill.** F fires the bow mini-cannon: one ball bearing flies straight
+along the heading, up to 420px. The glass chamber on deck shows one circle per bearing
+left; firing at zero does nothing. C opens the refill hatch, a garage-door slider on
+deck. While the hatch is open and the boat is nearly stopped, bearings load one per
+150ms up to 12. The hatch closes when full, when C is pressed again, or when the
+boat speeds up.
+
+**Buoy colors.** Orange while the chain is open, green once it is closed, yellow for
+the tow target buoy while towing.
+
+**HUD.** A live line under the canvas reports chain state (open/closed), buoy count,
+ring radius when closed, and towing state.
 
 ## Layout
 - `index.html` – canvas + jet sliders

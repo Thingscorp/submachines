@@ -107,6 +107,9 @@ let waterImage;
 let chainClosed = false;
 let isTowing = false;
 let towBuoy = null;
+let lastUnhookTime = 0; // Hook detection pauses briefly after an unhook
+let settleCenter = null; // Frozen tidying target for a closed chain
+let settleRadius = 0;
 let prevBoatDistanceToCenter = 0;
 let boatIsInsideCircle = false;
 
@@ -140,6 +143,9 @@ function resetGame() {
     chainClosed = false;
     isTowing = false;
     towBuoy = null;
+    lastUnhookTime = 0;
+    settleCenter = null;
+    settleRadius = 0;
     prevBoatDistanceToCenter = 0;
     boatIsInsideCircle = false;
     
@@ -179,11 +185,67 @@ function circleCenter(buoys) {
     }
     
     if (validBuoys === 0) return { x: canvas.width / 2, y: canvas.height / 2 };
-    
+
     return {
         x: sumX / validBuoys,
         y: sumY / validBuoys
     };
+}
+
+// Radius of the circle the chain forms: its perimeter divided by 2 * PI.
+// (The old code used buoys.length * BUOY_SPACING directly as the radius,
+// which is 2 * PI times too large and grew past the canvas size.)
+function chainRadius(buoys) {
+    if (buoys.length < 2) return 0;
+
+    let perimeter = 0;
+    for (let i = 1; i < buoys.length; i++) {
+        perimeter += dist(buoys[i - 1], buoys[i]);
+    }
+    if (chainClosed) {
+        perimeter += dist(buoys[buoys.length - 1], buoys[0]);
+    }
+
+    return perimeter / (2 * Math.PI);
+}
+
+// Is a point inside the closed chain? Ray-cast against the buoy polygon,
+// plus a 45px margin at the ring itself: the boat deploys the closing buoy
+// from the ring (its center is always ~36px from the buoy it just dropped),
+// so "on the ring" must count as inside or the tow hook never arms.
+function isInsideChain(point, buoys) {
+    for (let i = 0; i < buoys.length; i++) {
+        if (dist(point, buoys[i]) < 45) return true;
+    }
+
+    let inside = false;
+    for (let i = 0, j = buoys.length - 1; i < buoys.length; j = i++) {
+        const xi = buoys[i].x, yi = buoys[i].y;
+        const xj = buoys[j].x, yj = buoys[j].y;
+        if ((yi > point.y) !== (yj > point.y) &&
+            point.x < (xj - xi) * (point.y - yi) / (yj - yi) + xi) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
+// The chain closes when the gap between its first and last buoys is
+// smaller than a normal gap in this same chain. Segment length depends
+// on boat speed and how often the player deploys, so a fixed threshold
+// (the original BUOY_SPACING * 1.5 = 30) was tighter than the boat's own
+// collision footprint and unreachable in real play. Floor stays at 30 so
+// dense, slow chains behave as originally designed.
+function closingThreshold(buoys) {
+    if (buoys.length < 2) return BUOY_SPACING * 1.5;
+
+    let total = 0;
+    for (let i = 1; i < buoys.length; i++) {
+        total += dist(buoys[i - 1], buoys[i]);
+    }
+    const averageGap = total / (buoys.length - 1);
+
+    return Math.max(BUOY_SPACING * 1.5, averageGap * 0.9);
 }
 
 // Load assets
@@ -287,7 +349,7 @@ function arrangeBuoysInCircle(buoys) {
     const angleBetweenBuoys = 2 * Math.PI / total_buoys;
     
     let currentAngle = 0;
-    const radius = total_buoys * BUOY_SPACING;  // Adjusting the radius based on the number of buoys
+    const radius = total_buoys * BUOY_SPACING / (2 * Math.PI);  // Circumference / 2PI, so neighbours sit BUOY_SPACING apart
 
     for (let i = 0; i < total_buoys; i++) {
         buoys[i].x = center_x + radius * Math.cos(currentAngle);
@@ -361,12 +423,22 @@ function update() {
     // Buoy physics and chain logic
     if (boat.buoys.length > 0) {
         const ctr = circleCenter(boat.buoys);
-        const desiredR = boat.buoys.length * BUOY_SPACING;
-        
-        // Only apply thrusters when NOT towing (circle formation mode)
-        if (!isTowing) {
+        const desiredR = chainRadius(boat.buoys);
+
+        // While the chain is open, buoys hold the position where they were
+        // deployed: the chain is the shape the player sailed. Once the chain
+        // closes, the thrusters tidy it into an even circle, never while
+        // towing. The tidying target is frozen when settling starts:
+        // springing toward the live center and radius feeds back on itself
+        // (buoys move out, perimeter and radius grow, buoys move out again)
+        // and the ring ballooned to the canvas edges.
+        if (chainClosed && !isTowing) {
+            if (!settleCenter) {
+                settleCenter = ctr;
+                settleRadius = desiredR;
+            }
             for (let i = 0; i < boat.buoys.length; i++) {
-                boat.buoys[i].applyThrusters(ctr, desiredR);
+                boat.buoys[i].applyThrusters(settleCenter, settleRadius);
             }
         }
         
@@ -375,7 +447,7 @@ function update() {
             const firstBuoy = boat.buoys[0];
             const lastBuoy = boat.buoys[boat.buoys.length - 1];
             const distance = dist(firstBuoy, lastBuoy);
-            const threshold = BUOY_SPACING * 1.5; // Increased from 0.5 to 1.5
+            const threshold = closingThreshold(boat.buoys);
             
             if (distance < threshold) {
                 chainClosed = true;
@@ -386,12 +458,23 @@ function update() {
         // Store previous distance for hook detection
         const currentDistanceToCenter = dist(boat, ctr);
         
-        // Track if boat is inside or outside the circle
+        // Track if boat is inside or outside the circle. For a closed
+        // chain, test the actual buoy polygon (plus a margin at the ring
+        // itself, where the closing deploy happens): a single radius from
+        // the center misjudges irregular loops, which made the tow hook
+        // a coin flip depending on where the boat sat at closing time.
         const wasInsideCircle = boatIsInsideCircle;
-        boatIsInsideCircle = currentDistanceToCenter < desiredR;
+        if (chainClosed && boat.buoys.length >= 3) {
+            boatIsInsideCircle = isInsideChain(boat, boat.buoys);
+        } else {
+            boatIsInsideCircle = currentDistanceToCenter < desiredR;
+        }
         
-        // Hook detection - only when boat exits closed circle
-        if (chainClosed && !isTowing && boat.buoys.length > 0) {
+        // Hook detection - only when boat exits closed circle.
+        // Skipped for 1s after an unhook (same immunity idea as buoy
+        // collisions), otherwise a boat still drifting out re-hooks
+        // on the same exit the player just unhooked from.
+        if (chainClosed && !isTowing && boat.buoys.length > 0 && Date.now() - lastUnhookTime > 1000) {
             // Check if boat just exited the circle (was inside, now outside)
             if (wasInsideCircle && !boatIsInsideCircle) {
                 // Find nearest buoy to tow
@@ -408,6 +491,7 @@ function update() {
                 
                 towBuoy = nearestBuoy;
                 isTowing = true;
+                settleCenter = null; // Re-freeze at the drop-off point after unhook
                 console.log("Boat exited circle - Started towing!");
             }
         }
@@ -583,6 +667,7 @@ document.addEventListener('keydown', function(event) {
             // Unhook
             isTowing = false;
             towBuoy = null;
+            lastUnhookTime = Date.now();
             console.log("Unhooked!");
         } else {
             // Deploy buoy

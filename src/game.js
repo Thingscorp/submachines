@@ -187,12 +187,25 @@ function circleCenter(buoys) {
 }
 
 // Load assets
+// Path is relative to index.html (the document), not to this script file.
 function loadAssets() {
     waterImage = new Image();
-    waterImage.src = '../assets/path_to_water_image.jpeg';
+    waterImage.src = 'assets/path_to_water_image.jpeg';
     waterImage.onload = function() {
-        ctx.drawImage(waterImage, 0, 0, canvas.width, canvas.height);
+        drawWater();
     };
+}
+
+// Draw the water background only when the image actually loaded.
+// A broken image passed to drawImage throws InvalidStateError, which
+// killed the whole game loop on the first frame.
+function drawWater() {
+    if (waterImage && waterImage.complete && waterImage.naturalWidth > 0) {
+        ctx.drawImage(waterImage, 0, 0, canvas.width, canvas.height);
+    } else {
+        ctx.fillStyle = '#2b7f8f';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
 }
 
 boat = {
@@ -319,6 +332,12 @@ function updateBoat() {
     // Update boat's position
     boat.x += boat.velocityX;
     boat.y += boat.velocityY;
+
+    // Keep the boat on screen (same safety bounds the buoys already have)
+    if (boat.x < 0) boat.x = 0;
+    if (boat.x > canvas.width) boat.x = canvas.width;
+    if (boat.y < 0) boat.y = 0;
+    if (boat.y > canvas.height) boat.y = canvas.height;
 }
 
 
@@ -332,7 +351,7 @@ document.getElementById('rightJet').addEventListener('input', function() {
 
 function update() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(waterImage, 0, 0, canvas.width, canvas.height);
+    drawWater();
     
     // Update jets from keyboard input (only if keys are pressed)
     if (keys.w || keys.a || keys.s || keys.d) {
@@ -357,11 +376,6 @@ function update() {
             const lastBuoy = boat.buoys[boat.buoys.length - 1];
             const distance = dist(firstBuoy, lastBuoy);
             const threshold = BUOY_SPACING * 1.5; // Increased from 0.5 to 1.5
-            
-            // Debug logging
-            if (Math.random() < 0.05) { // Log occasionally
-                console.log(`First-Last buoy distance: ${distance.toFixed(1)}, threshold: ${threshold}`);
-            }
             
             if (distance < threshold) {
                 chainClosed = true;
@@ -450,10 +464,6 @@ function update() {
                 boat.velocityX *= 0.95; // Only 5% velocity loss (was 50%)
                 boat.velocityY *= 0.95;
                 
-                // Console feedback for collisions
-                if (Math.random() < 0.1) {
-                    console.log("Collision with buoy!");
-                }
             }
         }
     }
@@ -487,11 +497,6 @@ function update() {
     }
     
     boat.draw();
-    
-    // Debug: log boat position occasionally
-    if (Math.random() < 0.01) {
-        console.log("Boat position:", boat.x, boat.y);
-    }
     
     // Draw deployed buoys (in world coordinates, not boat coordinates)
     for (let i = 0; i < boat.buoys.length; i++) {

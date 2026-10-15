@@ -5,7 +5,16 @@ A small browser game (HTML5 canvas, plain JS). You pilot a boat over water with 
 chain into a circle (towing/loop mechanics).
 
 ## Run
-Open `index.html` in a browser (or `python3 -m http.server`).
+Open `index.html` in a browser (or `python3 -m http.server` from this folder).
+
+## Controls
+- **W / S** – both jets forward / reverse (or drag the two sliders: left and right jet)
+- **A / D** – turn: cut one jet, boost the other
+- **Space** – deploy a buoy behind the boat; when towing, Space unhooks
+- **R** – reset
+
+Deploy buoys in a loop so the first and last meet: the chain closes into a circle.
+Sail out of a closed circle to hook the nearest buoy and tow the whole chain.
 
 ## Layout
 - `index.html` – canvas + jet sliders

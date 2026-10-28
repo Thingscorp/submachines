@@ -54,7 +54,22 @@ function Buoy(x, y) {
         ctx.ellipse(this.x, this.y + this.height/2, this.radius, this.radius/3, 0, 0, 2 * Math.PI);
         ctx.fillStyle = this.shadowColor;
         ctx.fill();
-        
+
+        // Link arms: rigid struts protruding from both sides of the body
+        // at mid-height, tipped with a hook knob, so neighboring buoys
+        // link to each other (from Russ's sketch, the enlarged buoy
+        // detail). Drawn before the body so the roots tuck under it.
+        // Render-only: collision and chain logic do not read these.
+        ctx.fillStyle = '#3a3a42';
+        const armLen = 7; // how far each arm sticks out past the body
+        const armH = 3; // arm thickness
+        ctx.fillRect(this.x - this.radius - armLen, this.y - armH/2, armLen, armH);
+        ctx.fillRect(this.x + this.radius, this.y - armH/2, armLen, armH);
+        ctx.beginPath();
+        ctx.arc(this.x - this.radius - armLen, this.y, 2.2, 0, 2 * Math.PI);
+        ctx.arc(this.x + this.radius + armLen, this.y, 2.2, 0, 2 * Math.PI);
+        ctx.fill();
+
         // Main cylinder body
         ctx.fillStyle = bodyColor;
         ctx.fillRect(this.x - this.radius, this.y - this.height/2, this.radius * 2, this.height);
@@ -70,6 +85,18 @@ function Buoy(x, y) {
         ctx.ellipse(this.x, this.y - this.height/2, this.radius, this.radius/3, 0, 0, 2 * Math.PI);
         ctx.fillStyle = 'lightblue';
         ctx.fill();
+
+        // Ribbing: horizontal bands across the body, as drawn on the
+        // enlarged buoy in Russ's sketch. A translucent dark stroke so
+        // the bands read on every state color. Render-only.
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.lineWidth = 1.6;
+        for (const ribY of [-this.height/4, 0, this.height/4]) {
+            ctx.beginPath();
+            ctx.moveTo(this.x - this.radius, this.y + ribY);
+            ctx.lineTo(this.x + this.radius, this.y + ribY);
+            ctx.stroke();
+        }
 
         // Thruster housings: small triangles at the top and bottom of the
         // buoy (from Russ's sketch), along the buoy's vertical axis.

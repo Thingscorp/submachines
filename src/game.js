@@ -223,6 +223,8 @@ let waterImage;
 let chainClosed = false;
 let isTowing = false;
 let towBuoy = null;
+let towLinkLengths = []; // Segment lengths of the closed chain, captured at hook time
+const TOW_SPRING_STIFFNESS = 0.3; // Tow spring on the hooked buoy (ChatGPT breakdown, Jun 2025 session)
 let lastUnhookTime = 0; // Hook detection pauses briefly after an unhook
 let settleCenter = null; // Frozen tidying target for a closed chain
 let settleRadius = 0;
@@ -278,6 +280,7 @@ function resetGame() {
     chainClosed = false;
     isTowing = false;
     towBuoy = null;
+    towLinkLengths = [];
     lastUnhookTime = 0;
     settleCenter = null;
     settleRadius = 0;
@@ -815,6 +818,14 @@ function update() {
                 
                 towBuoy = nearestBuoy;
                 isTowing = true;
+                // Capture the closed chain's segment lengths (including
+                // the closing segment) so the tow spring's pull on the
+                // hooked buoy propagates through the links at the shape
+                // the chain had when it was hooked.
+                towLinkLengths = [];
+                for (let i = 0; i < boat.buoys.length; i++) {
+                    towLinkLengths.push(dist(boat.buoys[i], boat.buoys[(i + 1) % boat.buoys.length]));
+                }
                 settleCenter = null; // Re-freeze at the drop-off point after unhook
                 console.log("Boat exited circle - Started towing!");
             }
@@ -876,31 +887,50 @@ function update() {
         }
     }
     
-    // Towing logic - pull entire chain
+    // Towing logic - spring on the hooked buoy, links carry the chain.
+    // The spring (stiffness 0.3, from ChatGPT's breakdown of the Jun 2025
+    // session) pulls only the hooked buoy toward the boat. The buoys are
+    // an interconnected chain, so link corrections then restore each
+    // segment to the length it had at hook time; the pull propagates
+    // around the ring instead of translating it rigidly. The hooked
+    // buoy is the spring's anchor during correction: its link partner
+    // takes the full correction so the spring step is not undone.
     if (isTowing && towBuoy) {
-        const dx = boat.x - towBuoy.x;
-        const dy = boat.y - towBuoy.y;
-        
-        // Dynamic towing based on boat speed and distance
-        const towDistance = Math.sqrt(dx * dx + dy * dy);
-        const boatSpeed = Math.sqrt(boat.velocityX * boat.velocityX + boat.velocityY * boat.velocityY);
-        
-        // Adjust towing force based on distance and boat movement
-        let pullForce = 0.03; // Base pull force
-        if (towDistance > 80) pullForce = 0.08; // Stronger pull if far away
-        if (boatSpeed > 1) pullForce += boatSpeed * 0.02; // More responsive to fast boat movement
-        
-        const pullForceX = dx * pullForce;
-        const pullForceY = dy * pullForce;
-        
-        // Move entire chain together (responsive to boat maneuvers)
-        for (let i = 0; i < boat.buoys.length; i++) {
-            boat.buoys[i].x += pullForceX;
-            boat.buoys[i].y += pullForceY;
-            
-            // Add slight velocity to buoys for smoother following
-            boat.buoys[i].vx = pullForceX * 5;
-            boat.buoys[i].vy = pullForceY * 5;
+        const startX = boat.buoys.map(b => b.x);
+        const startY = boat.buoys.map(b => b.y);
+
+        const step = SubGeo.springDisplacement(towBuoy, boat, TOW_SPRING_STIFFNESS);
+        towBuoy.x += step.x;
+        towBuoy.y += step.y;
+
+        const n = boat.buoys.length;
+        if (n > 1 && towLinkLengths.length === n) {
+            for (let iter = 0; iter < 10; iter++) {
+                for (let i = 0; i < n; i++) {
+                    const a = boat.buoys[i];
+                    const b = boat.buoys[(i + 1) % n];
+                    const corr = SubGeo.linkCorrection(a, b, towLinkLengths[i]);
+                    if (a === towBuoy) {
+                        b.x += corr.b.x * 2;
+                        b.y += corr.b.y * 2;
+                    } else if (b === towBuoy) {
+                        a.x += corr.a.x * 2;
+                        a.y += corr.a.y * 2;
+                    } else {
+                        a.x += corr.a.x;
+                        a.y += corr.a.y;
+                        b.x += corr.b.x;
+                        b.y += corr.b.y;
+                    }
+                }
+            }
+        }
+
+        // Velocity is this frame's actual movement, so the tidying
+        // thrusters inherit honest motion when the tow is released.
+        for (let i = 0; i < n; i++) {
+            boat.buoys[i].vx = boat.buoys[i].x - startX[i];
+            boat.buoys[i].vy = boat.buoys[i].y - startY[i];
         }
     }
 
@@ -1021,6 +1051,7 @@ document.addEventListener('keydown', function(event) {
             // Unhook
             isTowing = false;
             towBuoy = null;
+            towLinkLengths = [];
             lastUnhookTime = Date.now();
             console.log("Unhooked!");
         } else {

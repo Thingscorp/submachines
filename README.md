@@ -36,8 +36,10 @@ of the chain's average gap), the chain snaps closed into a ring. The thrusters t
 tidy the ring toward a frozen target: the center and radius captured at closing time,
 so the ring settles instead of ballooning.
 
-**Towing.** Sail out of a closed circle and the boat hooks the nearest buoy and tows
-the whole chain. The boat can dive under buoys while inside the circle.
+**Towing.** Sail out of a closed circle and the boat hooks the nearest buoy. A tow
+spring (stiffness 0.3) pulls the hooked buoy toward the boat, and the pull
+propagates around the ring through the chain links, each segment holding the
+length it had at hook time. The boat can dive under buoys while inside the circle.
 
 **Unhook.** Space while towing drops the tow (with a short re-hook immunity).
 

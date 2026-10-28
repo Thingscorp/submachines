@@ -90,11 +90,41 @@
         return inside;
     }
 
+    // Tow spring displacement: how far a spring of the given stiffness
+    // pulls point a toward point b in one step. A fraction of the gap,
+    // so the pull eases as a closes in and never overshoots.
+    function springDisplacement(a, b, stiffness) {
+        return {
+            x: (b.x - a.x) * stiffness,
+            y: (b.y - a.y) * stiffness
+        };
+    }
+
+    // Link correction: the equal and opposite moves that bring the
+    // distance between a and b back to restLength, split evenly.
+    // Returns {a: {x, y}, b: {x, y}} moves to add to each point.
+    // Coincident points have no direction to correct along: no move.
+    function linkCorrection(a, b, restLength) {
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d === 0) return { a: { x: 0, y: 0 }, b: { x: 0, y: 0 } };
+        const half = (d - restLength) / d / 2;
+        const cx = dx * half + 0; // +0 normalizes a possible -0
+        const cy = dy * half + 0;
+        return {
+            a: { x: cx, y: cy },
+            b: { x: -cx + 0, y: -cy + 0 }
+        };
+    }
+
     root.SubGeo = {
         dist: dist,
         circleCenter: circleCenter,
         chainRadius: chainRadius,
         closingThreshold: closingThreshold,
-        isInsideChain: isInsideChain
+        isInsideChain: isInsideChain,
+        springDisplacement: springDisplacement,
+        linkCorrection: linkCorrection
     };
 })(typeof window !== 'undefined' ? window : globalThis);

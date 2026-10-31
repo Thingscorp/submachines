@@ -118,6 +118,51 @@
         };
     }
 
+    // Circle collision impulse: two bodies a and b, each {x, y, vx, vy,
+    // mass}, meet as circles. Returns the post-collision velocities
+    // {a: {vx, vy}, b: {vx, vy}} for a restitution in [0, 1]: the normal
+    // component of the relative velocity reverses scaled by restitution,
+    // the tangential component is unchanged, and momentum is conserved.
+    // Coincident bodies have no collision normal, and bodies already
+    // separating along the normal keep their velocities: both return
+    // the input velocities unchanged.
+    function collisionImpulse(a, b, restitution) {
+        const keepA = { vx: a.vx, vy: a.vy };
+        const keepB = { vx: b.vx, vy: b.vy };
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d === 0) return { a: keepA, b: keepB };
+        const nx = dx / d;
+        const ny = dy / d;
+        // Relative velocity of b with respect to a, along the normal.
+        const rvn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+        if (rvn >= 0) return { a: keepA, b: keepB };
+        const invA = 1 / a.mass;
+        const invB = 1 / b.mass;
+        const j = -(1 + restitution) * rvn / (invA + invB);
+        return {
+            a: { vx: a.vx - j * invA * nx, vy: a.vy - j * invA * ny },
+            b: { vx: b.vx + j * invB * nx, vy: b.vy + j * invB * ny }
+        };
+    }
+
+    // Dt scaling for rates that were tuned per reference step (one 60Hz
+    // frame). scale is how many reference steps one simulation step spans
+    // (SIM_DT times 60 in game.js): 0.5 for a 120Hz step. A decay factor
+    // applied scale times compounds: factor to the power scale.
+    function scaleDecay(factor, scale) {
+        return Math.pow(factor, scale);
+    }
+
+    // A fractional stiffness (the share of a gap closed per reference
+    // step) compounds the same way: after one scaled step the unclosed
+    // share is (1 - stiffness) to the power scale, so the share closed
+    // in the step is 1 minus that.
+    function scaleStiffness(stiffness, scale) {
+        return 1 - Math.pow(1 - stiffness, scale);
+    }
+
     root.SubGeo = {
         dist: dist,
         circleCenter: circleCenter,
@@ -125,6 +170,9 @@
         closingThreshold: closingThreshold,
         isInsideChain: isInsideChain,
         springDisplacement: springDisplacement,
-        linkCorrection: linkCorrection
+        linkCorrection: linkCorrection,
+        collisionImpulse: collisionImpulse,
+        scaleDecay: scaleDecay,
+        scaleStiffness: scaleStiffness
     };
 })(typeof window !== 'undefined' ? window : globalThis);

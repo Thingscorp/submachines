@@ -6,6 +6,11 @@ const rightJet = document.getElementById('rightJet');
 
 
 
+// Render-only sequence for buoy bobbing phases: each buoy gets its own
+// phase spread from the next, so deployed buoys do not bob in unison.
+// Written once at construction, read only by Buoy.draw.
+let buoyBobSeq = 0;
+
 function Buoy(x, y) {
     this.x = x;
     this.y = y;
@@ -13,6 +18,7 @@ function Buoy(x, y) {
     this.deployY = y;
     this.vx = 0;  // Velocity x
     this.vy = 0;  // Velocity y
+    this.mass = 1; // Physical body mass; the boat is 4, so a buoy is 1/4 boat weight
     this.radius = 8;   // Width of the cylinder
     this.height = 16;  // Height of the cylinder
     this.color = 'blue';
@@ -24,21 +30,39 @@ function Buoy(x, y) {
     // Never feeds back into any force, so physics is unchanged.
     this.thrustTopAt = 0;
     this.thrustBottomAt = 0;
+    // Normalized thrust magnitude (0 to 1) of the last firing per side,
+    // so the drawn puff scales with how hard the thruster actually
+    // pushed. Render-only, like the timestamps above.
+    this.thrustTopMag = 0;
+    this.thrustBottomMag = 0;
+    // Bobbing phase for this buoy only (render-only draw offset).
+    this.bobPhase = buoyBobSeq * 2.1;
+    buoyBobSeq++;
 
     // Record which top/bottom thruster fired for a thrust impulse (tx, ty).
     // Exhaust exits opposite the push, so a downward push means the top
     // thruster fired and an upward push means the bottom one did. Render-only.
     this.markThrust = function(tx, ty) {
         const now = Date.now();
+        const mag = Math.min(1, Math.abs(ty) / 0.08);
         if (ty > THRUST_PUFF_MIN) {
             this.thrustTopAt = now;
+            this.thrustTopMag = mag;
         } else if (ty < -THRUST_PUFF_MIN) {
             this.thrustBottomAt = now;
+            this.thrustBottomMag = mag;
         }
     };
 
     this.draw = function(ctx) {
         // Draw cylindrical buoy with 3D effect
+
+        // Bobbing: the whole drawing rides a small sine offset with this
+        // buoy's own phase. Draw-only: the simulated x and y never move,
+        // only the canvas origin for this draw call shifts, and it is
+        // restored before the next buoy draws.
+        ctx.save();
+        ctx.translate(0, Math.sin(Date.now() / 550 + this.bobPhase) * 3);
 
         // Buoy body color reports chain state (Jun 2025 session rendering
         // guidance): orange while the chain is open, green once it is
@@ -123,9 +147,9 @@ function Buoy(x, y) {
         if (age < 200) {
             const life = 1 - age / 200;
             const tipY = this.y - this.height/2 - 1 - hh;
-            const len = 8 + 12 * life;
+            const len = 8 + 10 * life + 14 * this.thrustTopMag;
             ctx.save();
-            ctx.globalAlpha = 0.8 * life;
+            ctx.globalAlpha = (0.45 + 0.4 * this.thrustTopMag) * life;
             ctx.fillStyle = '#ffcf7a';
             ctx.beginPath();
             ctx.moveTo(this.x - hw * 0.7, tipY);
@@ -139,9 +163,9 @@ function Buoy(x, y) {
         if (age < 200) {
             const life = 1 - age / 200;
             const tipY = this.y + this.height/2 + 1 + hh;
-            const len = 8 + 12 * life;
+            const len = 8 + 10 * life + 14 * this.thrustBottomMag;
             ctx.save();
-            ctx.globalAlpha = 0.8 * life;
+            ctx.globalAlpha = (0.45 + 0.4 * this.thrustBottomMag) * life;
             ctx.fillStyle = '#ffcf7a';
             ctx.beginPath();
             ctx.moveTo(this.x - hw * 0.7, tipY);
@@ -151,9 +175,15 @@ function Buoy(x, y) {
             ctx.fill();
             ctx.restore();
         }
+
+        ctx.restore(); // undo the bobbing translate
     };
 
-    this.applyThrusters = function(center, desiredR) {
+    this.applyThrusters = function(center, desiredR, stepScale) {
+        // stepScale: how many tuned 60Hz frames one fixed sim step spans
+        // (0.5 at 120Hz). Velocity changes scale linearly with it, drag
+        // compounds through SubGeo.scaleDecay, positions integrate with it.
+        if (stepScale === undefined) stepScale = 1;
         // Calculate current distance and angle from center
         const dx = this.x - center.x;
         const dy = this.y - center.y;
@@ -168,16 +198,18 @@ function Buoy(x, y) {
             const desiredX = center.x + dirX * desiredR;
             const desiredY = center.y + dirY * desiredR;
             
-            // Apply thrust toward desired position (reduced force)
-            const thrustX = (desiredX - this.x) * 0.01; // Reduced from 0.03
-            const thrustY = (desiredY - this.y) * 0.01;
+            // Apply thrust toward desired position (reduced force), as a
+            // dt-scaled velocity change: the per-step cap scales with it.
+            const thrustX = (desiredX - this.x) * 0.01 * stepScale; // Reduced from 0.03
+            const thrustY = (desiredY - this.y) * 0.01 * stepScale;
             
             // Limit thrust magnitude
             const thrustMag = Math.sqrt(thrustX * thrustX + thrustY * thrustY);
+            const maxThrust = 0.5 * stepScale;
             let effX = thrustX;
             let effY = thrustY;
-            if (thrustMag > 0.5) { // Max thrust limit
-                const scale = 0.5 / thrustMag;
+            if (thrustMag > maxThrust) { // Max thrust limit
+                const scale = maxThrust / thrustMag;
                 this.vx += thrustX * scale;
                 this.vy += thrustY * scale;
                 effX = thrustX * scale;
@@ -191,11 +223,12 @@ function Buoy(x, y) {
             this.markThrust(effX, effY);
         }
         
-        // Apply drag
-        this.vx *= 0.95; // Increased drag from 0.97
-        this.vy *= 0.95;
+        // Apply drag (0.95 per tuned frame, compounded for the step span)
+        const buoyDrag = SubGeo.scaleDecay(0.95, stepScale); // Increased drag from 0.97
+        this.vx *= buoyDrag;
+        this.vy *= buoyDrag;
         
-        // Limit velocity magnitude
+        // Limit velocity magnitude (velocity units stay per tuned frame)
         const velMag = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
         if (velMag > 2) { // Max velocity limit
             const scale = 2 / velMag;
@@ -204,8 +237,8 @@ function Buoy(x, y) {
         }
         
         // Update position
-        this.x += this.vx;
-        this.y += this.vy;
+        this.x += this.vx * stepScale;
+        this.y += this.vy * stepScale;
         
         // Keep buoys on screen (safety bounds)
         if (this.x < 0) this.x = 0;
@@ -224,6 +257,8 @@ let chainClosed = false;
 let isTowing = false;
 let towBuoy = null;
 let towLinkLengths = []; // Segment lengths of the closed chain, captured at hook time
+let ropeLinkLengths = []; // Segment lengths of the closed ring, frozen when settling starts
+const ROPE_ITERATIONS = 3; // Constraint passes per sim step for the rope solver
 const TOW_SPRING_STIFFNESS = 0.3; // Tow spring on the hooked buoy (ChatGPT breakdown, Jun 2025 session)
 let lastUnhookTime = 0; // Hook detection pauses briefly after an unhook
 let settleCenter = null; // Frozen tidying target for a closed chain
@@ -237,8 +272,26 @@ let boatIsInsideCircle = false;
 var ammo = 12; // bearings left in the glass chamber; full is 12
 var bearings = []; // in-flight bearings: {x, y, vx, vy, traveled}
 const CANNON_FULL_AMMO = 12;
-const BEARING_SPEED = 7; // px per frame along the boat's heading
+const BEARING_SPEED = 7; // px per tuned 60Hz frame along the cannon angle
 const BEARING_MAX_RANGE = 420; // px of straight travel before despawn
+
+// Cannon swivel (Russ, Mini battle boat sprites session: "the front
+// mini-cannon swivels fully on the front"). The cannon has its own
+// angle, independent of the boat heading. cannonAngle uses the same
+// convention as boat.angle: the firing direction is the angle minus
+// PI/2. Top-level vars like the rest of the game state so qa/e2e.mjs
+// can read them. Until the pointer first moves over the canvas, the
+// cannon rests at the boat heading, so firing behaves exactly as
+// before a player aims. After that, the target angle is the direction
+// from the boat to the pointer (the ASSUMED pointer aim recorded in
+// .ralph/concepts.md), and the cannon slews toward it at a fixed rate
+// in the fixed-step simulation: fast, but never an instant snap.
+var cannonAngle = 0; // current turret angle; rests at boat.angle until aimed
+var cannonTargetAngle = 0; // angle the turret is slewing toward
+var pointerX = 0; // last pointer position over the canvas, canvas coords
+var pointerY = 0;
+var pointerAimActive = false; // true once the pointer first moves over the canvas
+const CANNON_SLEW_RATE = 6.5; // rad per second: a 180 degree turn takes about 0.48s
 
 // Garage-door refill hatch (Russ's Jun 2025 boat design): C toggles the
 // hatch open, and bearings load through it while the boat is nearly
@@ -246,9 +299,62 @@ const BEARING_MAX_RANGE = 420; // px of straight travel before despawn
 var hatchOpen = false; // C toggles this; auto-close on full or speedup
 var hatchSlide = 0; // 0 = panel shut over the opening, 1 = panel slid aside
 var hatchLoadAcc = 0; // ms accumulated toward the next bearing load
+
+// Mechanical top cover (Russ, Mini battle boat sprites session: two
+// sprites, cover on and cover removed; the Session 1 blueprint is
+// labelled TOP DOWN VIEW (MECHANICAL COVER REMOVED)). Top-level var
+// like the rest of the game state so qa/e2e.mjs can read it. Render
+// only: this flag is read only by the boat draw code, the V key
+// handler, and resetGame. No physics, ammo, refill, or firing code
+// reads it, so behavior is identical in both states. Default off:
+// the shipped look (chamber, bearings, and hatch visible) on load.
+var coverOn = false; // V toggles this; false is the cover removed look
+
+// Rear hooking slider (Russ, Mini battle boat sprites session: "The
+// slider on the back is part of a buoy hooking mechanism that slides
+// back and forth on the track"). No distinct hooking slider existed
+// in the drawing: the stern slider panel is the C key refill hatch
+// (its slide is the refill mechanic), and the cover plate carries a
+// static track block that shows only with the cover on. So the
+// hooking slider is drawn on its own short track at the stern,
+// separate from the hatch panel, and this position animates it.
+// Render and animation only: hookSliderPos is written by
+// updateHookSlider and resetGame, read only by the boat draw code,
+// and no physics, hook detection, towing, or refill code reads it.
+// A top-level var like the rest of the game state so qa/e2e.mjs can
+// read it. 0 is the unlatched end of the track, 1 the latched end.
+var hookSliderPos = 0; // 0 = unlatched end, 1 = latched end
+const HOOK_SLIDER_RATE = 3.2; // track traversals per second: a full slide takes about 0.31s
 const REFILL_LOAD_MS = 150; // one bearing per 150ms while open and stopped
 const REFILL_SPEED_LIMIT = 0.35; // px/frame: below this the boat is nearly stopped
 let lastFrameMs = 0; // previous update() timestamp, for frame dt
+
+// Fixed timestep simulation (phase 2, Bar A): the simulation advances in
+// SIM_DT steps from an accumulator fed by the render frame time, so the
+// physics outcome depends on simulated time, not on the display rate.
+// Every physics constant in this file was tuned per 60Hz frame; one sim
+// step spans SIM_STEP_SCALE of those frames, and rates convert through it
+// (linear rates multiply, decays and stiffness compound in SubGeo).
+const SIM_DT = 1 / 120; // seconds per simulation step
+const SIM_STEP_SCALE = SIM_DT * 60; // 0.5: sim steps per tuned 60Hz frame
+const MAX_FRAME_DT = 0.25; // seconds; longer frame gaps are clamped
+const MAX_SIM_STEPS = 32; // per render frame; drops any deeper backlog
+let simAccumulator = 0; // unconsumed frame time, in seconds
+
+// Juice and feedback state (phase 2, Bar A). Render-only: these values
+// are written and read only inside render() and its draw helpers, and
+// no simulation code reads them, so they can never change a physics
+// outcome. Wake points remember where the stern was and how fast the
+// boat was moving; ripples remember where a deploy or hook happened.
+let wakeTrail = []; // {x, y, born, speed, angle}, oldest first
+let rippleRings = []; // {x, y, born, maxR, rgb}
+let juicePrevBuoyCount = 0; // buoy count at the previous render
+let juicePrevTowing = false; // towing flag at the previous render
+let juicePrevBoatX = null; // boat position at the previous render
+let juicePrevBoatY = null;
+const WAKE_LIFE_MS = 1400; // a wake point widens and fades over this span
+const WAKE_MIN_SPEED = 0.4; // px per tuned frame; below this no wake forms
+const RIPPLE_LIFE_MS = 950; // a ripple ring expands and fades over this span
 
 // Keyboard state tracking
 let keys = {
@@ -272,6 +378,9 @@ function resetGame() {
     boat.velocityX = 0;
     boat.velocityY = 0;
     boat.angle = 0;
+    boat.angularVelocity = 0;
+    boat.leftThrust = 0;
+    boat.rightThrust = 0;
     
     // Clear all buoys
     boat.buoys = [];
@@ -281,6 +390,7 @@ function resetGame() {
     isTowing = false;
     towBuoy = null;
     towLinkLengths = [];
+    ropeLinkLengths = [];
     lastUnhookTime = 0;
     settleCenter = null;
     settleRadius = 0;
@@ -290,11 +400,26 @@ function resetGame() {
     // Reset cannon ammo and clear in-flight bearings
     ammo = CANNON_FULL_AMMO;
     bearings = [];
+
+    // Reset the cannon swivel: no pointer aim yet, turret rests at the
+    // boat heading (boat.angle was reset to 0 above).
+    cannonAngle = boat.angle;
+    cannonTargetAngle = boat.angle;
+    pointerAimActive = false;
     
     // Reset the refill hatch: shut, panel closed, load timer zeroed
     hatchOpen = false;
     hatchSlide = 0;
     hatchLoadAcc = 0;
+
+    // Reset the mechanical cover to its default: removed (off)
+    coverOn = false;
+
+    // Reset the rear hooking slider to the unlatched end of its track
+    hookSliderPos = 0;
+
+    // Drop any unconsumed frame time so a reset starts the clock clean
+    simAccumulator = 0;
     
     // Reset controls
     if (leftJet && rightJet) {
@@ -340,7 +465,8 @@ const THRUST_PUFF_MIN = 0.004; // vertical impulse below this shows no puff; ren
 // Even each interior buoy's two neighbor gaps toward their mean. Ends keep
 // their deployed spots: they anchor the sailed path, so the single-neighbor
 // ends get no spring of their own. No centroid or ring forces here.
-function organizeOpenChain(buoys) {
+function organizeOpenChain(buoys, stepScale) {
+    if (stepScale === undefined) stepScale = 1;
     for (let i = 1; i < buoys.length - 1; i++) {
         const b = buoys[i];
         const prev = buoys[i - 1];
@@ -356,7 +482,7 @@ function organizeOpenChain(buoys) {
         if (ul < 0.001) continue;
         ux /= ul;
         uy /= ul;
-        const shift = (g2 - g1) * 0.5 * LAY_SPRING;
+        const shift = (g2 - g1) * 0.5 * LAY_SPRING * stepScale;
         b.vx += ux * shift;
         b.vy += uy * shift;
         // Render-only thruster activity note: records side and time,
@@ -364,18 +490,19 @@ function organizeOpenChain(buoys) {
         b.markThrust(ux * shift, uy * shift);
     }
     // Drag and integrate, mirroring applyThrusters' stability bounds
+    const layDrag = SubGeo.scaleDecay(0.9, stepScale);
     for (let i = 0; i < buoys.length; i++) {
         const b = buoys[i];
-        b.vx *= 0.9;
-        b.vy *= 0.9;
+        b.vx *= layDrag;
+        b.vy *= layDrag;
         const velMag = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
         if (velMag > 0.5) {
             const scale = 0.5 / velMag;
             b.vx *= scale;
             b.vy *= scale;
         }
-        b.x += b.vx;
-        b.y += b.vy;
+        b.x += b.vx * stepScale;
+        b.y += b.vy * stepScale;
     }
 }
 
@@ -396,6 +523,104 @@ function clampBuoyToDeployed(buoy) {
         if (outward > 0) {
             buoy.vx -= outward * nx;
             buoy.vy -= outward * ny;
+        }
+    }
+}
+
+// Integrate a loose buoy that no chain path owns this step (a single
+// deployed buoy has no neighbors to organize against and no ring to
+// tidy). Water drag as a dt-based rate, the tidying velocity cap, then
+// position, mirroring the stability bounds in applyThrusters. This is
+// what carries a deploy-inherited velocity (D8) or a collision knock
+// on a lone buoy; the open-chain clamp bounds the total travel after.
+function integrateLooseBuoy(buoy, stepScale) {
+    if (stepScale === undefined) stepScale = 1;
+    const drag = SubGeo.scaleDecay(BUOY_WATER_DRAG, stepScale);
+    buoy.vx *= drag;
+    buoy.vy *= drag;
+    const velMag = Math.sqrt(buoy.vx * buoy.vx + buoy.vy * buoy.vy);
+    if (velMag > BUOY_MAX_SPEED) {
+        const scale = BUOY_MAX_SPEED / velMag;
+        buoy.vx *= scale;
+        buoy.vy *= scale;
+    }
+    buoy.x += buoy.vx * stepScale;
+    buoy.y += buoy.vy * stepScale;
+    if (buoy.x < 0) buoy.x = 0;
+    if (buoy.x > canvas.width) buoy.x = canvas.width;
+    if (buoy.y < 0) buoy.y = 0;
+    if (buoy.y > canvas.height) buoy.y = canvas.height;
+}
+
+// Buoy-buoy soft separation for loose buoys (open chain only; the caller
+// checks). Overlapping pairs ease apart toward the sum of their radii:
+// each step applies a dt-scaled share of the SubGeo.linkCorrection that
+// would restore that distance, so buoys drift apart instead of snapping
+// or stacking. Positional only; velocities are left to the drag paths.
+function separateLooseBuoys(buoys, stepScale) {
+    if (stepScale === undefined) stepScale = 1;
+    const share = BUOY_SEPARATION_SHARE * stepScale;
+    for (let i = 0; i < buoys.length; i++) {
+        for (let j = i + 1; j < buoys.length; j++) {
+            const a = buoys[i];
+            const b = buoys[j];
+            const minDist = a.radius + b.radius;
+            if (dist(a, b) < minDist) {
+                const corr = SubGeo.linkCorrection(a, b, minDist);
+                a.x += corr.a.x * share;
+                a.y += corr.a.y * share;
+                b.x += corr.b.x * share;
+                b.y += corr.b.y * share;
+            }
+        }
+    }
+}
+
+// Segment lengths of a buoy chain, in link order. A closed chain also
+// counts its closing segment (last buoy back to first); an open chain
+// counts only the neighbor segments.
+function segmentLengths(buoys, closed) {
+    const lengths = [];
+    const count = closed ? buoys.length : buoys.length - 1;
+    for (let i = 0; i < count; i++) {
+        lengths.push(dist(buoys[i], buoys[(i + 1) % buoys.length]));
+    }
+    return lengths;
+}
+
+// The verlet rope solver: one job, restore every link in the chain to
+// its rest length. Each pass walks the links in order and applies the
+// SubGeo.linkCorrection for that link, ROPE_ITERATIONS passes per sim
+// step, so a pull on one buoy propagates through its neighbors in the
+// same step instead of through per-case springs. The corrections are
+// positional (verlet style): callers that track velocity read it back
+// from the actual displacement after the solve. An anchor buoy (the
+// tow hook) does not move: its link partner takes the full correction,
+// so the solve never undoes the hook spring step that moved it. A rest
+// length list that does not match the link count means the chain
+// changed shape since capture: the solve is skipped, never guessed.
+function solveRopeConstraints(buoys, restLengths, closed, anchor) {
+    const n = buoys.length;
+    if (n < 2) return;
+    const linkCount = closed ? n : n - 1;
+    if (restLengths.length !== linkCount) return;
+    for (let iter = 0; iter < ROPE_ITERATIONS; iter++) {
+        for (let i = 0; i < linkCount; i++) {
+            const a = buoys[i];
+            const b = buoys[(i + 1) % n];
+            const corr = SubGeo.linkCorrection(a, b, restLengths[i]);
+            if (anchor && a === anchor) {
+                b.x += corr.b.x * 2;
+                b.y += corr.b.y * 2;
+            } else if (anchor && b === anchor) {
+                a.x += corr.a.x * 2;
+                a.y += corr.a.y * 2;
+            } else {
+                a.x += corr.a.x;
+                a.y += corr.a.y;
+                b.x += corr.b.x;
+                b.y += corr.b.y;
+            }
         }
     }
 }
@@ -429,7 +654,11 @@ boat = {
     height: 72,  // Smaller height
     velocityX: 0,
     velocityY: 0,
+    mass: 4, // Physical body mass; a buoy is 1 (1/4 boat weight)
     angle: 0,
+    angularVelocity: 0, // rad per tuned frame; damped, never set directly by input
+    leftThrust: 0, // spooled thrust of the left jet, -1 to 1 (see updateBoat)
+    rightThrust: 0, // spooled thrust of the right jet, -1 to 1
     
 buoys: [],
 
@@ -444,7 +673,15 @@ deployBuoy: function() {
     // The boat's front points in the direction of (angle - PI/2), so back is (angle + PI/2)
     const buoyX = this.x + (this.height / 2) * Math.cos(this.angle + Math.PI / 2);
     const buoyY = this.y + (this.height / 2) * Math.sin(this.angle + Math.PI / 2);
-    this.buoys.push(new Buoy(buoyX, buoyY));
+    const buoy = new Buoy(buoyX, buoyY);
+    // D8 (transcript audit, ChatGPT Session 1): a newly deployed buoy
+    // inherits the boat's current velocity at the moment of deploy.
+    // The buoy physics paths (lay organization, tidying thrusters, the
+    // loose-buoy integrator) then drag and cap it like any buoy motion,
+    // and the open-chain clamp still bounds it to 12px from here.
+    buoy.vx = this.velocityX;
+    buoy.vy = this.velocityY;
+    this.buoys.push(buoy);
 },
 
 
@@ -494,13 +731,22 @@ draw: function() {
         ctx.strokeStyle = '#c3ccd3';
         ctx.lineWidth = 1;
         ctx.stroke();
-        // Forward mini-cannon (Jun 2025 boat design): turret at the bow with
-        // the barrel running straight up the local -y axis, which is the
-        // bow heading fireCannon() fires along (angle minus PI/2).
+        // Forward mini-cannon (Jun 2025 boat design): turret at the bow.
+        // The barrel swivels at its own angle (cannonAngle), not the boat
+        // angle: this draw call is already rotated by boat.angle, so the
+        // barrel is drawn around the turret centre with the extra
+        // rotation cannonAngle minus boat.angle, running along the local
+        // -y axis of that rotated frame. fireCannon() fires along the
+        // same cannonAngle (direction angle minus PI/2). The turret base
+        // circles below are rotation invariant and stay in boat frame.
+        ctx.save();
+        ctx.translate(0, -23);
+        ctx.rotate(cannonAngle - this.angle);
         ctx.fillStyle = '#39404a';
-        ctx.fillRect(-3, -this.height / 2 + 1, 6, 12);
+        ctx.fillRect(-3, -13, 6, 13);
         ctx.fillStyle = '#20252b';
-        ctx.fillRect(-4, -this.height / 2 + 1, 8, 3);
+        ctx.fillRect(-4, -13, 8, 3);
+        ctx.restore();
         ctx.beginPath();
         ctx.arc(0, -23, 8, 0, 2 * Math.PI);
         ctx.fillStyle = '#39404a';
@@ -516,6 +762,41 @@ draw: function() {
         ctx.fillStyle = '#3d444b';
         ctx.fillRect(-this.width / 2, this.height / 2 - 5, 5, 5);
         ctx.fillRect(this.width / 2 - 5, this.height / 2 - 5, 5, 5);
+
+        // Jet exhaust puffs (render-only): one plume per stern jet,
+        // scaled by that jet's actual spooled thrust from updateBoat
+        // (leftThrust and rightThrust), so a jet at full spool throws a
+        // long plume and an idle jet throws none. Forward thrust throws
+        // the plume astern (local +y); reverse thrust throws it ahead.
+        // The length flickers slightly so the plume reads as spray.
+        const exhaustNow = Date.now();
+        const jetPlumes = [
+            { cx: -this.width / 2 + 2.5, thrust: this.leftThrust, phase: 0 },
+            { cx: this.width / 2 - 2.5, thrust: this.rightThrust, phase: 1.9 }
+        ];
+        for (const plume of jetPlumes) {
+            const mag = Math.abs(plume.thrust);
+            if (mag < 0.05) continue;
+            const dir = plume.thrust >= 0 ? 1 : -1;
+            const flick = 0.85 + 0.15 * Math.sin(exhaustNow / 40 + plume.phase);
+            const len = (6 + 26 * mag) * flick;
+            const baseY = this.height / 2;
+            const halfW = 2 + 3.5 * mag;
+            ctx.save();
+            ctx.globalAlpha = 0.25 + 0.5 * mag;
+            ctx.fillStyle = '#dff4fa';
+            ctx.beginPath();
+            ctx.moveTo(plume.cx - halfW, baseY);
+            ctx.lineTo(plume.cx + halfW, baseY);
+            ctx.lineTo(plume.cx, baseY + dir * len);
+            ctx.closePath();
+            ctx.fill();
+            ctx.beginPath();
+            ctx.ellipse(plume.cx, baseY + dir * len, halfW * 1.5, Math.max(2, len * 0.22), 0, 0, 2 * Math.PI);
+            ctx.globalAlpha = (0.25 + 0.5 * mag) * 0.6;
+            ctx.fill();
+            ctx.restore();
+        }
 
         // Glass ammo chamber on deck (Russ's Jun 2025 boat design): a
         // translucent rounded box holding one small circle per bearing left.
@@ -578,6 +859,122 @@ draw: function() {
             ctx.stroke();
         }
 
+        // Rear hooking slider on its own track at the stern: a short
+        // recessed slot across the stern between the glass chamber and
+        // the refill hatch panel, separate from the hatch. The block
+        // rides the slot by hookSliderPos: at the port end (local -x)
+        // while unlatched, at the starboard end while latched, with a
+        // small working jitter under tow load once it sits latched.
+        // Drawn after the hatch and before the cover plate, so the
+        // cover hides it along with the chamber and hatch. Render
+        // only: the position is drawn here and read nowhere else.
+        const hookSlotX = -27, hookSlotY = 20, hookSlotW = 54, hookSlotH = 7;
+        ctx.fillStyle = '#22303a';
+        ctx.fillRect(hookSlotX, hookSlotY, hookSlotW, hookSlotH);
+        ctx.strokeStyle = '#10181e';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(hookSlotX, hookSlotY, hookSlotW, hookSlotH);
+        ctx.strokeStyle = 'rgba(190, 215, 225, 0.55)';
+        ctx.beginPath();
+        ctx.moveTo(hookSlotX + 2, hookSlotY + hookSlotH / 2);
+        ctx.lineTo(hookSlotX + hookSlotW - 2, hookSlotY + hookSlotH / 2);
+        ctx.stroke();
+        let hookJitter = 0;
+        if (isTowing && hookSliderPos >= 1) {
+            hookJitter = Math.sin(Date.now() / 43) * 0.8;
+        }
+        const hookBlockCx = -19 + hookSliderPos * 38 + hookJitter;
+        ctx.fillStyle = '#d97b26';
+        ctx.fillRect(hookBlockCx - 6, hookSlotY - 1, 12, hookSlotH + 2);
+        ctx.strokeStyle = '#5e3a10';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(hookBlockCx - 6, hookSlotY - 1, 12, hookSlotH + 2);
+        ctx.beginPath();
+        ctx.arc(hookBlockCx, hookSlotY + hookSlotH / 2, 1.6, 0, 2 * Math.PI);
+        ctx.fillStyle = '#5e3a10';
+        ctx.fill();
+
+        // Mechanical top cover, cover ON state only: an armored deck
+        // plate over the mid-deck, drawn after the chamber and hatch
+        // above so it covers both. The plate spans y -14 to 36 and
+        // x -26 to 26: the cannon turret at y -23 sits forward of it
+        // and stays fully visible, and the stern corners stay clear.
+        // Render only: nothing here changes any simulated value.
+        if (coverOn) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.roundRect(-26, -14, 52, 50, 4);
+            ctx.fillStyle = '#969ea6';
+            ctx.fill();
+            ctx.strokeStyle = '#4e565e';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(-26, 11);
+            ctx.lineTo(26, 11);
+            ctx.strokeStyle = '#767f87';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            // Rear slider track on the plate at the stern: two rails
+            // running across the rear of the plate, visible with the
+            // cover on even though the hatch under the plate is not.
+            ctx.strokeStyle = '#3f464d';
+            ctx.lineWidth = 2;
+            for (const trackY of [29, 33]) {
+                ctx.beginPath();
+                ctx.moveTo(-18, trackY);
+                ctx.lineTo(18, trackY);
+                ctx.stroke();
+            }
+            ctx.fillStyle = '#59616a';
+            ctx.fillRect(-5, 27, 10, 8);
+            // 8 screw heads: six on the plate (corners and mid sides)
+            // and two on the hull rim beside the plate, per the
+            // blueprint deck detail. Small circles with a slot line.
+            const screwHeads = [
+                [-22, -10], [22, -10],
+                [-22, 11], [22, 11],
+                [-22, 32], [22, 32],
+                [-30, 24], [30, 24]
+            ];
+            for (const screw of screwHeads) {
+                ctx.beginPath();
+                ctx.arc(screw[0], screw[1], 2.2, 0, 2 * Math.PI);
+                ctx.fillStyle = '#6b747c';
+                ctx.fill();
+                ctx.strokeStyle = '#343a40';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(screw[0] - 1.4, screw[1]);
+                ctx.lineTo(screw[0] + 1.4, screw[1]);
+                ctx.stroke();
+            }
+            ctx.restore();
+        }
+
+        // Handle lever from the blueprint: a small deck detail at the
+        // starboard deck edge, drawn in both cover states (after the
+        // cover plate, so it stays visible with the cover on). Its
+        // function was never stated, so it is visual only: no input,
+        // physics, ammo, or refill code reads or moves it.
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(25, 6, 3, 0, 2 * Math.PI);
+        ctx.fillStyle = '#39404a';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(25, 6);
+        ctx.lineTo(28, -3);
+        ctx.strokeStyle = '#39404a';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(28, -3, 2.5, 0, 2 * Math.PI);
+        ctx.fillStyle = '#c8552e';
+        ctx.fill();
+        ctx.restore();
+
         ctx.restore();
     }    
 };
@@ -612,7 +1009,7 @@ let lastHudText = '';
 function updateChainHud() {
     if (!chainHud) return;
     const sep = ' · ';
-    let text = 'Chain: ' + (chainClosed ? 'closed' : 'open') +
+    let text = 'R.O.P.E.: ' + (chainClosed ? 'CLOSED' : 'OPEN') +
         sep + 'Buoys: ' + boat.buoys.length;
     if (chainClosed) {
         text += sep + 'Ring radius: ' + chainRadius(boat.buoys).toFixed(1);
@@ -627,22 +1024,111 @@ function updateChainHud() {
 const DEPLOY_DISTANCE = 30;  // Fixed distance from the boat's bow for the first buoy
 const BUOY_SPACING = 20;    // Distance between consecutive buoys
 const BOAT_DRAG = 0.015;
-const ACCELERATION = 0.1;
+const ACCELERATION = 0.09;
 const MAX_SPEED = 3;
-const WATER_RESISTANCE = 0.98;
+const WATER_RESISTANCE = 0.976; // forward water drag, per tuned frame (coast-down rate)
+// Boat dynamics (phase 2, Bar A). All rates are per tuned 60Hz frame and
+// convert to a sim step through stepScale, SubGeo.scaleDecay, and
+// SubGeo.scaleStiffness, in the same style as the fixed timestep core.
+const LATERAL_RESISTANCE = 0.92; // lateral grip: sideways velocity decays faster than forward, so the boat slides a little in a turn, then grips
+const JET_SPOOL_STIFFNESS = 0.12; // share of the gap to the slider target each jet's thrust closes per tuned frame: the jets spool up and down instead of snapping
+const ANGULAR_ACCELERATION = 0.006; // rad per tuned frame per frame, per unit of differential thrust
+const ANGULAR_DAMPING = 0.82; // angular velocity decay per tuned frame
+const MAX_ANGULAR_SPEED = 0.045; // rad per tuned frame, safety cap only
+const STEER_SPEED_SENSITIVITY = 0.45; // steering effect divides by 1 plus forward speed times this, so the boat is less twitchy at speed and differential thrust still turns it at low speed
+// Buoy dynamics (phase 2, Bar A): buoys are physical bodies with velocity
+// and mass (boat 4, buoy 1). Boat-buoy contact is a circle impulse
+// collision (SubGeo.collisionImpulse) with this restitution, so the boat
+// knocks a buoy and loses a little speed instead of passing through or
+// stopping dead. Loose buoys also feel water drag as a dt-based rate and
+// a soft buoy-buoy separation that restores the sum of their radii.
+const BUOY_RESTITUTION = 0.35; // bounciness of a boat-buoy impulse
+const BUOY_WATER_DRAG = 0.95; // loose-buoy velocity decay per tuned frame, the tidying drag rate
+const BUOY_MAX_SPEED = 2; // px per tuned frame, the tidying velocity cap
+const BUOY_SEPARATION_SHARE = 0.25; // share of a buoy-buoy overlap correction applied per tuned frame: soft, not a snap
 
-// Fire one ball bearing from the bow along the boat's heading.
+// Wrap an angle difference to the range -PI to PI, so the cannon
+// always slews the short way around. Minimal local helper: this item
+// does not touch src/geometry.js.
+function wrapAngleDiff(diff) {
+    while (diff > Math.PI) diff -= 2 * Math.PI;
+    while (diff < -Math.PI) diff += 2 * Math.PI;
+    return diff;
+}
+
+// Advance the cannon swivel for one fixed simulation step (dtSec is
+// SIM_DT). Until the pointer first aims, the cannon rests at the boat
+// heading. Once aiming, the target is the pointer direction from the
+// boat, recomputed each step so it tracks a moving boat too, and the
+// cannon turns toward it at CANNON_SLEW_RATE: the turn is simulated
+// in dt, not snapped per render frame.
+function updateCannonAngle(dtSec) {
+    if (!pointerAimActive) {
+        cannonAngle = boat.angle;
+        cannonTargetAngle = boat.angle;
+        return;
+    }
+    cannonTargetAngle = Math.atan2(pointerY - boat.y, pointerX - boat.x) + Math.PI / 2;
+    const diff = wrapAngleDiff(cannonTargetAngle - cannonAngle);
+    const maxStep = CANNON_SLEW_RATE * dtSec;
+    if (Math.abs(diff) <= maxStep) {
+        cannonAngle = cannonTargetAngle;
+    } else {
+        cannonAngle += Math.sign(diff) * maxStep;
+    }
+}
+
+// Advance the rear hooking slider for one fixed simulation step
+// (dtSec is SIM_DT). The target is the hook state and nothing else:
+// latched while towing, unlatched otherwise. The position moves
+// toward the target at HOOK_SLIDER_RATE in simulated time, the same
+// dt-based style as the cannon slew above, so the slider slides to
+// the latched end when the hook engages, sits latched while towing,
+// and slides back on unhook, at the same speed at any display rate.
+// No manual control moves it: no key was ever stated for it.
+function updateHookSlider(dtSec) {
+    const target = isTowing ? 1 : 0;
+    const maxStep = HOOK_SLIDER_RATE * dtSec;
+    if (hookSliderPos < target) {
+        hookSliderPos = Math.min(target, hookSliderPos + maxStep);
+    } else if (hookSliderPos > target) {
+        hookSliderPos = Math.max(target, hookSliderPos - maxStep);
+    }
+}
+
+// Pointer aim: moving the pointer over the canvas records its position
+// in canvas coordinates and starts the swivel tracking it. Listening
+// only records state; the slew itself runs in stepSimulation.
+function recordPointerAim(event) {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    pointerX = (event.clientX - rect.left) * (canvas.width / rect.width);
+    pointerY = (event.clientY - rect.top) * (canvas.height / rect.height);
+    pointerAimActive = true;
+}
+canvas.addEventListener('mousemove', recordPointerAim);
+canvas.addEventListener('pointermove', recordPointerAim);
+
+// Fire one ball bearing from the turret along the cannon angle.
 // Each shot spends one ammo; firing at zero does nothing.
 function fireCannon() {
     if (ammo <= 0) return;
     ammo--;
-    // Bow direction is the boat's forward heading: angle minus PI/2,
-    // the same heading updateBoat uses for propulsion.
-    const dx = Math.cos(boat.angle - Math.PI / 2);
-    const dy = Math.sin(boat.angle - Math.PI / 2);
+    // Fire direction is the cannon's own angle: cannonAngle minus PI/2,
+    // the same convention the barrel is drawn with. Before the pointer
+    // first aims, cannonAngle rests at the boat heading, so this is
+    // the old bow heading shot until then.
+    const dx = Math.cos(cannonAngle - Math.PI / 2);
+    const dy = Math.sin(cannonAngle - Math.PI / 2);
+    // Spawn at the turret: the bow position (23px ahead of centre along
+    // the boat heading, where the turret is drawn) plus the barrel
+    // length along the cannon direction. With the cannon at rest this
+    // lands 37px ahead of centre, matching the old 36px bow spawn.
+    const fx = Math.cos(boat.angle - Math.PI / 2);
+    const fy = Math.sin(boat.angle - Math.PI / 2);
     bearings.push({
-        x: boat.x + (boat.height / 2) * dx,
-        y: boat.y + (boat.height / 2) * dy,
+        x: boat.x + 23 * fx + 14 * dx,
+        y: boat.y + 23 * fy + 14 * dy,
         vx: dx * BEARING_SPEED,
         vy: dy * BEARING_SPEED,
         traveled: 0
@@ -652,12 +1138,13 @@ function fireCannon() {
 // Bearings fly straight and despawn past max range. They are render and
 // physics objects with no gameplay effect on buoys or the boat, kept away
 // from the chain and tow logic entirely.
-function updateBearings() {
+function updateBearings(stepScale) {
+    if (stepScale === undefined) stepScale = 1;
     for (let i = bearings.length - 1; i >= 0; i--) {
         const b = bearings[i];
-        b.x += b.vx;
-        b.y += b.vy;
-        b.traveled += BEARING_SPEED;
+        b.x += b.vx * stepScale;
+        b.y += b.vy * stepScale;
+        b.traveled += BEARING_SPEED * stepScale;
         if (b.traveled >= BEARING_MAX_RANGE) {
             bearings.splice(i, 1);
         }
@@ -678,25 +1165,57 @@ function drawBearings() {
     }
 }
 
-function updateBoat() {
-    const leftPropulsion = parseInt(leftJet.value, 10) / 100;
-    const rightPropulsion = parseInt(rightJet.value, 10) / 100;
+function updateBoat(stepScale) {
+    if (stepScale === undefined) stepScale = 1;
+    const leftTarget = parseInt(leftJet.value, 10) / 100;
+    const rightTarget = parseInt(rightJet.value, 10) / 100;
 
-    const propulsionDifference = leftPropulsion - rightPropulsion;
-    const angularVelocity = propulsionDifference * 0.03;
+    // Jet spool: each jet's actual thrust eases toward its slider target,
+    // closing a dt-scaled share of the remaining gap per step. Thrust
+    // ramps up when a jet is opened and winds down when it is cut, so
+    // the boat never gains or reverses thrust instantly. The two jets
+    // spool independently.
+    const spoolShare = SubGeo.scaleStiffness(JET_SPOOL_STIFFNESS, stepScale);
+    boat.leftThrust += (leftTarget - boat.leftThrust) * spoolShare;
+    boat.rightThrust += (rightTarget - boat.rightThrust) * spoolShare;
 
-    boat.angle += angularVelocity;
+    // Forward speed along the current heading, before this step's turn.
+    // Steering effect is judged on it below.
+    const preFx = Math.cos(boat.angle - Math.PI / 2);
+    const preFy = Math.sin(boat.angle - Math.PI / 2);
+    const preForward = boat.velocityX * preFx + boat.velocityY * preFy;
 
-    // Calculate boat's acceleration and velocity
-    const totalPropulsion = (leftPropulsion + rightPropulsion) * 0.5;
-    boat.velocityX += Math.cos(boat.angle - Math.PI / 2) * ACCELERATION * totalPropulsion;
-    boat.velocityY += Math.sin(boat.angle - Math.PI / 2) * ACCELERATION * totalPropulsion;
+    // Angular dynamics: differential thrust accelerates the rotation,
+    // water damps it, and the steering effect fades as forward speed
+    // builds (less twitchy at speed; at low speed the differential is
+    // undiminished, which is what turns the boat in place).
+    const propulsionDifference = boat.leftThrust - boat.rightThrust;
+    const steerEffect = 1 / (1 + Math.abs(preForward) * STEER_SPEED_SENSITIVITY);
+    boat.angularVelocity += propulsionDifference * ANGULAR_ACCELERATION * steerEffect * stepScale;
+    boat.angularVelocity *= SubGeo.scaleDecay(ANGULAR_DAMPING, stepScale);
+    if (boat.angularVelocity > MAX_ANGULAR_SPEED) boat.angularVelocity = MAX_ANGULAR_SPEED;
+    if (boat.angularVelocity < -MAX_ANGULAR_SPEED) boat.angularVelocity = -MAX_ANGULAR_SPEED;
+    boat.angle += boat.angularVelocity * stepScale;
 
-    // Apply water resistance
-    boat.velocityX *= WATER_RESISTANCE;
-    boat.velocityY *= WATER_RESISTANCE;
+    // Decompose velocity along the new heading. The part along the
+    // heading is forward motion; the part across it is lateral drift.
+    // Thrust adds forward, forward water drag coasts the boat down,
+    // and the stronger lateral decay grips the drift away after a
+    // brief slide, instead of the velocity snapping to the heading.
+    const fx = Math.cos(boat.angle - Math.PI / 2);
+    const fy = Math.sin(boat.angle - Math.PI / 2);
+    let forwardSpeed = boat.velocityX * fx + boat.velocityY * fy;
+    let lateralSpeed = boat.velocityX * (-fy) + boat.velocityY * fx;
 
-    // Limit speed
+    const totalPropulsion = (boat.leftThrust + boat.rightThrust) * 0.5;
+    forwardSpeed += ACCELERATION * totalPropulsion * stepScale;
+    forwardSpeed *= SubGeo.scaleDecay(WATER_RESISTANCE, stepScale);
+    lateralSpeed *= SubGeo.scaleDecay(LATERAL_RESISTANCE, stepScale);
+
+    boat.velocityX = fx * forwardSpeed + (-fy) * lateralSpeed;
+    boat.velocityY = fy * forwardSpeed + fx * lateralSpeed;
+
+    // Limit speed (velocity units stay per tuned frame)
     const speed = Math.sqrt(boat.velocityX * boat.velocityX + boat.velocityY * boat.velocityY);
     if (speed > MAX_SPEED) {
         const ratio = MAX_SPEED / speed;
@@ -705,8 +1224,8 @@ function updateBoat() {
     }
 
     // Update boat's position
-    boat.x += boat.velocityX;
-    boat.y += boat.velocityY;
+    boat.x += boat.velocityX * stepScale;
+    boat.y += boat.velocityY * stepScale;
 
     // Keep the boat on screen (same safety bounds the buoys already have)
     if (boat.x < 0) boat.x = 0;
@@ -724,15 +1243,13 @@ document.getElementById('rightJet').addEventListener('input', function() {
     document.getElementById('rightJetValue').innerText = this.value;
 });
 
-function update() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    drawWater();
-    
-    // Frame time for animation and accumulated timers (hatch slide, refill
-    // loading). Clamped so a slow first frame does not overshoot.
-    const nowMs = performance.now();
-    const dt = Math.min(50, lastFrameMs > 0 ? nowMs - lastFrameMs : 16.7);
-    lastFrameMs = nowMs;
+// One fixed simulation step of SIM_DT seconds. stepScale converts every
+// rate that was tuned per 60Hz frame to this step (see the SIM_DT block).
+// All gameplay physics lives here; rendering lives in render() and reads
+// the state this leaves behind.
+function stepSimulation(dtSec) {
+    const stepScale = dtSec * 60;
+    const dtMs = dtSec * 1000; // simulated milliseconds, for hatch timing
     
     // Update jets from keyboard input (only if keys are pressed)
     if (keys.w || keys.a || keys.s || keys.d) {
@@ -755,9 +1272,42 @@ function update() {
             if (!settleCenter) {
                 settleCenter = ctr;
                 settleRadius = desiredR;
+                // Freeze the ring's segment lengths with the settle
+                // target. The rope solver below holds the ring to these
+                // lengths, never to a live recomputed length, so the
+                // ring cannot feed back on itself and balloon.
+                ropeLinkLengths = segmentLengths(boat.buoys, true);
             }
+            if (ropeLinkLengths.length !== boat.buoys.length) {
+                // The ring gained a buoy since the freeze (a deploy
+                // while closed): recapture once for the new ring.
+                ropeLinkLengths = segmentLengths(boat.buoys, true);
+            }
+            const startX = boat.buoys.map(b => b.x);
+            const startY = boat.buoys.map(b => b.y);
             for (let i = 0; i < boat.buoys.length; i++) {
-                boat.buoys[i].applyThrusters(settleCenter, settleRadius);
+                boat.buoys[i].applyThrusters(settleCenter, settleRadius, stepScale);
+            }
+            // Rope solve: the closed ring is a loop of links, so after
+            // the thrusters integrate each buoy by its velocity, the
+            // constraints restore every segment to its frozen length.
+            // The ring shape and radius then hold from the links
+            // themselves, not from the radial spring alone.
+            solveRopeConstraints(boat.buoys, ropeLinkLengths, true, null);
+            // Verlet read-back: velocity is this step's actual movement
+            // (thruster step plus constraint correction), expressed per
+            // tuned frame and capped like the thrusters cap it, so a
+            // constraint push plays out as honest motion next step.
+            for (let i = 0; i < boat.buoys.length; i++) {
+                const b = boat.buoys[i];
+                b.vx = (b.x - startX[i]) / stepScale;
+                b.vy = (b.y - startY[i]) / stepScale;
+                const velMag = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
+                if (velMag > BUOY_MAX_SPEED) {
+                    const scale = BUOY_MAX_SPEED / velMag;
+                    b.vx *= scale;
+                    b.vy *= scale;
+                }
             }
         }
 
@@ -766,7 +1316,26 @@ function update() {
         // their mean. Ends anchor the sailed path. No centroid or ring
         // forces while open.
         if (!chainClosed && !isTowing && boat.buoys.length > 1) {
-            organizeOpenChain(boat.buoys);
+            organizeOpenChain(boat.buoys, stepScale);
+            // No rope solve while the chain is open, measured call: a
+            // constraint pass on the open links (rest length set to the
+            // mean gap, 3 iterations) evened the gaps during the deploy
+            // sequence itself and then pinned buoys against the 12px
+            // clamp, so the lay gap spread stopped shrinking (gate lay
+            // check: spread 32.0 at deploy, 32.0 after 3s idle, LAY
+            // FAIL). The lay spring above keeps shrinking the spread
+            // through the whole idle window, so per the rope item rule
+            // (replace a per-case spring only where constraints prove
+            // equivalent or better) the open chain keeps its spring.
+            // The rope solver owns the closed ring and the tow below,
+            // where it measured better (see qa/rope.mjs).
+        }
+
+        // A lone loose buoy has no chain path to integrate it: give it
+        // the plain body integration (drag, cap, move) so deploy
+        // inheritance and collision knocks play out on it too.
+        if (!chainClosed && !isTowing && boat.buoys.length === 1) {
+            integrateLooseBuoy(boat.buoys[0], stepScale);
         }
         
         // Check if chain should close
@@ -834,8 +1403,18 @@ function update() {
         prevBoatDistanceToCenter = currentDistanceToCenter;
     }
     
-    updateBoat();
-    
+    updateBoat(stepScale);
+
+    // Cannon swivel, in the fixed step, after the boat has moved: while
+    // unaimed it re-rests on the new heading, while aimed it slews a
+    // dt-sized step toward the pointer.
+    updateCannonAngle(dtSec);
+
+    // Rear hooking slider animation, in the fixed step: a pure
+    // function of the hook state (isTowing), written here and read
+    // only by the draw code, so it can never feed back into physics.
+    updateHookSlider(dtSec);
+
     // Collision detection between boat and buoys
     for (let i = 0; i < boat.buoys.length; i++) {
         const buoy = boat.buoys[i];
@@ -864,27 +1443,74 @@ function update() {
                 const normalX = dx / distance;
                 const normalY = dy / distance;
                 
-                // Push boat and buoy apart based on mass difference
-                const pushForce = (collisionDistance - distance) * 0.5;
-                
-                // Mass-based collision response (buoy = 1/4 boat weight)
-                // Boat mass = 4, Buoy mass = 1, Total = 5
-                // Boat gets 1/5 = 20% of push, Buoy gets 4/5 = 80% of push
+                // Push boat and buoy apart based on mass difference. The
+                // positional push is a per-step move, so it scales with
+                // the step span like every other position change. The
+                // shares come from the masses (boat 4, buoy 1): each body
+                // takes the share the other body's mass earns it, so the
+                // boat gets 1/5 = 20% of the push and the buoy 4/5 = 80%.
+                const invBoat = 1 / boat.mass;
+                const invBuoy = 1 / buoy.mass;
+                const invSum = invBoat + invBuoy;
+                const pushForce = (collisionDistance - distance) * 0.5 * stepScale;
                 
                 // Move boat away from buoy (lighter push since boat is heavier)
-                boat.x += normalX * pushForce * 0.2; // Boat gets 20% of push
-                boat.y += normalY * pushForce * 0.2;
+                boat.x += normalX * pushForce * (invBoat / invSum);
+                boat.y += normalY * pushForce * (invBoat / invSum);
                 
                 // Move buoy away from boat (stronger push since buoy is lighter)
-                buoy.x -= normalX * pushForce * 0.8; // Buoy gets 80% of push
-                buoy.y -= normalY * pushForce * 0.8;
+                buoy.x -= normalX * pushForce * (invBuoy / invSum);
+                buoy.y -= normalY * pushForce * (invBuoy / invSum);
                 
-                // Minimal velocity reduction for heavy boat hitting light buoy
-                boat.velocityX *= 0.95; // Only 5% velocity loss (was 50%)
-                boat.velocityY *= 0.95;
-                
+                // Impulse collision (SubGeo.collisionImpulse, restitution
+                // BUOY_RESTITUTION): the velocity exchange itself, not a
+                // drag fudge. A head-on hit at speed 2 knocks the buoy to
+                // 2.16 and drops the boat to 1.46; a glancing hit trades
+                // only the normal component, and a separating contact
+                // trades nothing. The buoy's gained velocity then plays
+                // out through its normal path (lay organization while
+                // open, tidying thrusters while closed, the loose
+                // integrator when alone), bounded by the 12px open-chain
+                // clamp and the frozen settle target respectively.
+                const hit = SubGeo.collisionImpulse(
+                    { x: boat.x, y: boat.y, vx: boat.velocityX, vy: boat.velocityY, mass: boat.mass },
+                    { x: buoy.x, y: buoy.y, vx: buoy.vx, vy: buoy.vy, mass: buoy.mass },
+                    BUOY_RESTITUTION
+                );
+                boat.velocityX = hit.a.vx;
+                boat.velocityY = hit.a.vy;
+                const deltaX = hit.b.vx - buoy.vx;
+                const deltaY = hit.b.vy - buoy.vy;
+                if (chainClosed && boat.buoys.length >= 3 && (deltaX !== 0 || deltaY !== 0)) {
+                    // A buoy in the closed chain transfers the push into
+                    // the chain: it keeps half of the gained velocity and
+                    // each ring neighbor takes a quarter, so the total
+                    // gained velocity (equal buoy masses) is conserved
+                    // and the ring, not one buoy, absorbs the hit. The
+                    // neighbors' tidying thrusters then settle the ring
+                    // back onto its frozen target.
+                    const n = boat.buoys.length;
+                    const prev = boat.buoys[(i - 1 + n) % n];
+                    const next = boat.buoys[(i + 1) % n];
+                    buoy.vx += deltaX * 0.5;
+                    buoy.vy += deltaY * 0.5;
+                    prev.vx += deltaX * 0.25;
+                    prev.vy += deltaY * 0.25;
+                    next.vx += deltaX * 0.25;
+                    next.vy += deltaY * 0.25;
+                } else {
+                    buoy.vx = hit.b.vx;
+                    buoy.vy = hit.b.vy;
+                }
             }
         }
+    }
+
+    // Buoy-buoy soft separation for loose buoys: overlapping open-chain
+    // buoys ease apart toward touching distance. Runs before the clamp,
+    // so separation can never push a buoy past its 12px contract either.
+    if (!chainClosed && boat.buoys.length > 1) {
+        separateLooseBuoys(boat.buoys, stepScale);
     }
     
     // Towing logic - spring on the hooked buoy, links carry the chain.
@@ -899,38 +1525,28 @@ function update() {
         const startX = boat.buoys.map(b => b.x);
         const startY = boat.buoys.map(b => b.y);
 
-        const step = SubGeo.springDisplacement(towBuoy, boat, TOW_SPRING_STIFFNESS);
+        // TOW_SPRING_STIFFNESS is the share closed per tuned frame; the
+        // per-step share compounds through SubGeo.scaleStiffness so the
+        // spring closes the same share per second at any step rate.
+        const stepStiffness = SubGeo.scaleStiffness(TOW_SPRING_STIFFNESS, stepScale);
+        const step = SubGeo.springDisplacement(towBuoy, boat, stepStiffness);
         towBuoy.x += step.x;
         towBuoy.y += step.y;
 
         const n = boat.buoys.length;
         if (n > 1 && towLinkLengths.length === n) {
-            for (let iter = 0; iter < 10; iter++) {
-                for (let i = 0; i < n; i++) {
-                    const a = boat.buoys[i];
-                    const b = boat.buoys[(i + 1) % n];
-                    const corr = SubGeo.linkCorrection(a, b, towLinkLengths[i]);
-                    if (a === towBuoy) {
-                        b.x += corr.b.x * 2;
-                        b.y += corr.b.y * 2;
-                    } else if (b === towBuoy) {
-                        a.x += corr.a.x * 2;
-                        a.y += corr.a.y * 2;
-                    } else {
-                        a.x += corr.a.x;
-                        a.y += corr.a.y;
-                        b.x += corr.b.x;
-                        b.y += corr.b.y;
-                    }
-                }
-            }
+            // The tow is the rope solver with the hooked buoy as the
+            // anchor: ROPE_ITERATIONS passes per step at 120 steps per
+            // second carry the spring's pull around the ring.
+            solveRopeConstraints(boat.buoys, towLinkLengths, true, towBuoy);
         }
 
-        // Velocity is this frame's actual movement, so the tidying
-        // thrusters inherit honest motion when the tow is released.
+        // Velocity is this step's actual movement, expressed per tuned
+        // frame (divided by the step span), so the tidying thrusters
+        // inherit honest motion when the tow is released.
         for (let i = 0; i < n; i++) {
-            boat.buoys[i].vx = boat.buoys[i].x - startX[i];
-            boat.buoys[i].vy = boat.buoys[i].y - startY[i];
+            boat.buoys[i].vx = (boat.buoys[i].x - startX[i]) / stepScale;
+            boat.buoys[i].vy = (boat.buoys[i].y - startY[i]) / stepScale;
         }
     }
 
@@ -943,19 +1559,18 @@ function update() {
         }
     }
 
-    boat.draw();
-    
     // Refill hatch: while open and the boat is nearly stopped, accumulate
-    // game-loop time and load one bearing per REFILL_LOAD_MS, never past
+    // simulated time and load one bearing per REFILL_LOAD_MS, never past
     // CANNON_FULL_AMMO. The hatch auto-closes when the chamber fills, when
     // C is pressed again, or when the boat speeds up. The slide amount
-    // animates toward 1 while open and 0 while closed.
+    // animates toward 1 while open and 0 while closed, at a rate set by
+    // the simulated step time so it animates in simulated seconds.
     const boatSpeed = Math.sqrt(boat.velocityX * boat.velocityX + boat.velocityY * boat.velocityY);
     if (hatchOpen) {
         if (boatSpeed > REFILL_SPEED_LIMIT || ammo >= CANNON_FULL_AMMO) {
             hatchOpen = false; // sped up or chamber full: shut the hatch
         } else {
-            hatchLoadAcc += dt;
+            hatchLoadAcc += dtMs;
             while (hatchLoadAcc >= REFILL_LOAD_MS && ammo < CANNON_FULL_AMMO) {
                 hatchLoadAcc -= REFILL_LOAD_MS;
                 ammo++;
@@ -966,22 +1581,161 @@ function update() {
         }
     }
     const hatchTarget = hatchOpen ? 1 : 0;
-    hatchSlide += (hatchTarget - hatchSlide) * Math.min(1, dt / 120);
+    hatchSlide += (hatchTarget - hatchSlide) * Math.min(1, dtMs / 120);
     hatchSlide = Math.max(0, Math.min(1, hatchSlide));
+
+    // Cannon bearings: straight flight, despawn past max range.
+    updateBearings(stepScale);
+}
+
+// Spawn one expanding ripple ring (render-only).
+function spawnRipple(x, y, maxR, rgb) {
+    rippleRings.push({ x: x, y: y, born: Date.now(), maxR: maxR, rgb: rgb });
+}
+
+// Watch for the two events that raise ripples, seen from the render
+// side: a new buoy appearing (deploy) and the towing flag flipping on
+// (hook engaged). Detection lives here, not in the simulation, so the
+// physics code stays untouched by the visuals.
+function detectJuiceEvents() {
+    if (boat.buoys.length > juicePrevBuoyCount) {
+        for (let i = juicePrevBuoyCount; i < boat.buoys.length; i++) {
+            spawnRipple(boat.buoys[i].x, boat.buoys[i].y, 36, '225, 245, 255');
+        }
+    }
+    if (isTowing && !juicePrevTowing) {
+        if (towBuoy) {
+            spawnRipple(towBuoy.x, towBuoy.y, 58, '255, 214, 90');
+        }
+        spawnRipple(boat.x, boat.y, 46, '255, 214, 90');
+    }
+    juicePrevBuoyCount = boat.buoys.length;
+    juicePrevTowing = isTowing;
+}
+
+// Record and draw the wake. A new point drops at the stern whenever the
+// boat has moved a few pixels since the last one and is moving fast
+// enough to raise a wake. Each point then widens and fades with age,
+// scaled by the speed the boat had when the point was laid, so a fast
+// pass leaves a broad, long trail and a slow drift leaves a faint one.
+function drawWake() {
+    const now = Date.now();
+    const speed = Math.sqrt(boat.velocityX * boat.velocityX + boat.velocityY * boat.velocityY);
+
+    // A teleport (reset) starts a fresh trail instead of streaking the
+    // wake across the jump.
+    if (juicePrevBoatX !== null) {
+        const jump = Math.sqrt((boat.x - juicePrevBoatX) * (boat.x - juicePrevBoatX) +
+            (boat.y - juicePrevBoatY) * (boat.y - juicePrevBoatY));
+        if (jump > 120) wakeTrail = [];
+    }
+    juicePrevBoatX = boat.x;
+    juicePrevBoatY = boat.y;
+
+    if (speed > WAKE_MIN_SPEED) {
+        const fx = Math.cos(boat.angle - Math.PI / 2);
+        const fy = Math.sin(boat.angle - Math.PI / 2);
+        const sternX = boat.x - fx * (boat.height / 2);
+        const sternY = boat.y - fy * (boat.height / 2);
+        const last = wakeTrail[wakeTrail.length - 1];
+        if (!last || Math.sqrt((sternX - last.x) * (sternX - last.x) + (sternY - last.y) * (sternY - last.y)) > 6) {
+            wakeTrail.push({ x: sternX, y: sternY, born: now, speed: speed, angle: boat.angle });
+        }
+    }
+    while (wakeTrail.length > 0 && now - wakeTrail[0].born > WAKE_LIFE_MS) {
+        wakeTrail.shift();
+    }
+    if (wakeTrail.length > 60) {
+        wakeTrail.splice(0, wakeTrail.length - 60);
+    }
+
+    for (let i = 0; i < wakeTrail.length; i++) {
+        const p = wakeTrail[i];
+        const ageFrac = (now - p.born) / WAKE_LIFE_MS;
+        const halfW = 5 + p.speed * 2.5 + ageFrac * 30;
+        ctx.save();
+        ctx.globalAlpha = (1 - ageFrac) * 0.34;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, halfW, halfW * 0.68, p.angle, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.restore();
+    }
+}
+
+// Draw the ripple rings: each expands from its spawn point to its max
+// radius while its stroke fades and thins, then it is dropped.
+function drawRipples() {
+    const now = Date.now();
+    rippleRings = rippleRings.filter(r => now - r.born < RIPPLE_LIFE_MS);
+    for (let i = 0; i < rippleRings.length; i++) {
+        const r = rippleRings[i];
+        const ageFrac = (now - r.born) / RIPPLE_LIFE_MS;
+        const radius = 6 + ageFrac * r.maxR;
+        ctx.save();
+        ctx.globalAlpha = (1 - ageFrac) * 0.75;
+        ctx.strokeStyle = 'rgba(' + r.rgb + ', 1)';
+        ctx.lineWidth = 2.5 * (1 - ageFrac) + 0.5;
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, radius, 0, 2 * Math.PI);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, radius * 0.62, 0, 2 * Math.PI);
+        ctx.globalAlpha = (1 - ageFrac) * 0.45;
+        ctx.stroke();
+        ctx.restore();
+    }
+}
+
+// Render the latest simulated state. Runs once per animation frame,
+// however many sim steps the accumulator consumed for that frame.
+function render() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawWater();
+
+    // Juice layer: event ripples and the wake sit on the water, under
+    // the boat and buoys. All of it is drawn from state, never fed back.
+    detectJuiceEvents();
+    drawRipples();
+    drawWake();
+
+    boat.draw();
 
     // Draw deployed buoys (in world coordinates, not boat coordinates).
     // Buoy body color reports chain state; draw() picks it per buoy.
     for (let i = 0; i < boat.buoys.length; i++) {
         boat.buoys[i].draw(ctx);
     }
-    
+
     drawChain(boat.buoys);
 
-    // Cannon bearings: straight flight, despawn past max range.
-    updateBearings();
     drawBearings();
 
     updateChainHud();
+}
+
+// The render loop: feed the real frame time into the accumulator, run as
+// many whole SIM_DT steps as it holds, then render the latest state. A
+// slow frame runs more steps, a fast frame may run none, and the
+// simulated outcome depends only on total simulated time.
+function update(nowMs) {
+    if (typeof nowMs !== 'number') nowMs = performance.now();
+    if (lastFrameMs <= 0) lastFrameMs = nowMs;
+    let frameDtSec = (nowMs - lastFrameMs) / 1000;
+    lastFrameMs = nowMs;
+    if (frameDtSec < 0) frameDtSec = 0;
+    if (frameDtSec > MAX_FRAME_DT) frameDtSec = MAX_FRAME_DT;
+
+    simAccumulator += frameDtSec;
+    let steps = 0;
+    while (simAccumulator >= SIM_DT && steps < MAX_SIM_STEPS) {
+        stepSimulation(SIM_DT);
+        simAccumulator -= SIM_DT;
+        steps++;
+    }
+    if (steps >= MAX_SIM_STEPS) simAccumulator = 0; // drop an unpayable backlog
+
+    render();
     requestAnimationFrame(update);
 }
 
@@ -1006,7 +1760,9 @@ function updateJetsFromKeyboard() {
         if (isNaN(leftJetValue)) leftJetValue = 0;
         if (isNaN(rightJetValue)) rightJetValue = 0;
         
-        const keyboardForce = 3; // How much each key press affects jet power
+        // Per tuned frame; the caller runs once per sim step, so scale by
+        // the step span to keep the jet ramp rate per second unchanged.
+        const keyboardForce = 3 * SIM_STEP_SCALE; // How much each key press affects jet power
         
         // Forward/Backward (W/S)
         if (keys.w) {
@@ -1074,6 +1830,10 @@ document.addEventListener('keydown', function(event) {
         if (hatchOpen) {
             hatchLoadAcc = 0;
         }
+    }
+
+    if (key === 'v') {  // Toggle the mechanical top cover (render only)
+        coverOn = !coverOn;
     }
     
     // WASD controls

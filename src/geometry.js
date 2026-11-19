@@ -100,6 +100,17 @@
         };
     }
 
+    // Scalar core of the link correction, shared by linkCorrection
+    // and ropeStepArrays so the formula lives in exactly one place:
+    // given the link delta (dx, dy) and its rest length, the share of
+    // the delta each end moves by (half the relative stretch).
+    // Coincident points have no direction to correct along: share 0.
+    function linkHalf(dx, dy, restLength) {
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d === 0) return 0;
+        return (d - restLength) / d / 2;
+    }
+
     // Link correction: the equal and opposite moves that bring the
     // distance between a and b back to restLength, split evenly.
     // Returns {a: {x, y}, b: {x, y}} moves to add to each point.
@@ -107,15 +118,97 @@
     function linkCorrection(a, b, restLength) {
         const dx = b.x - a.x;
         const dy = b.y - a.y;
-        const d = Math.sqrt(dx * dx + dy * dy);
-        if (d === 0) return { a: { x: 0, y: 0 }, b: { x: 0, y: 0 } };
-        const half = (d - restLength) / d / 2;
+        const half = linkHalf(dx, dy, restLength);
         const cx = dx * half + 0; // +0 normalizes a possible -0
         const cy = dy * half + 0;
         return {
             a: { x: cx, y: cy },
             b: { x: -cx + 0, y: -cy + 0 }
         };
+    }
+
+    // Rope step: one verlet constraint solve over a chain of positions.
+    // Copies the input positions, then runs iterations passes; each pass
+    // walks the links in order and applies linkCorrection for that link.
+    // The link count is n for a closed chain and n - 1 for an open one.
+    // The anchor point (anchorIndex, or -1 for none) does not move: its
+    // link partner takes the full correction (its half times 2). On the
+    // guard conditions (n under 2, or a rest length count that does not
+    // match the link count) it returns an unchanged copy. Values in,
+    // values out: the input array and its points are never mutated.
+    function ropeStep(positions, restLengths, closed, anchorIndex, iterations) {
+        const out = [];
+        for (let i = 0; i < positions.length; i++) {
+            out.push({ x: positions[i].x, y: positions[i].y });
+        }
+        const n = out.length;
+        if (n < 2) return out;
+        const linkCount = closed ? n : n - 1;
+        if (restLengths.length !== linkCount) return out;
+        for (let iter = 0; iter < iterations; iter++) {
+            for (let i = 0; i < linkCount; i++) {
+                const a = out[i];
+                const b = out[(i + 1) % n];
+                const corr = linkCorrection(a, b, restLengths[i]);
+                if (anchorIndex === i) {
+                    b.x += corr.b.x * 2;
+                    b.y += corr.b.y * 2;
+                } else if (anchorIndex === (i + 1) % n) {
+                    a.x += corr.a.x * 2;
+                    a.y += corr.a.y * 2;
+                } else {
+                    a.x += corr.a.x;
+                    a.y += corr.a.y;
+                    b.x += corr.b.x;
+                    b.y += corr.b.y;
+                }
+            }
+        }
+        return out;
+    }
+
+    // Rope step over flat arrays: the same solve as ropeStep, with
+    // positions as interleaved x, y values in Float64Arrays. xy holds
+    // the n input positions (length 2n) and out (also length 2n)
+    // receives the result: xy is copied into out, then the same
+    // link-order passes run on out in place, with the same anchor
+    // rule (the anchor point does not move, its link partner takes
+    // the full correction) and the same guards (n under 2, or a rest
+    // length count that does not match the link count, returns out
+    // as a plain copy of xy). The per-link math is the shared
+    // linkHalf core above. No object allocation inside: the only
+    // values created are numbers. Returns out, the instance passed in.
+    function ropeStepArrays(xy, n, restLengths, closed, anchorIndex, iterations, out) {
+        for (let i = 0; i < 2 * n; i++) {
+            out[i] = xy[i];
+        }
+        if (n < 2) return out;
+        const linkCount = closed ? n : n - 1;
+        if (restLengths.length !== linkCount) return out;
+        for (let iter = 0; iter < iterations; iter++) {
+            for (let i = 0; i < linkCount; i++) {
+                const ai = i * 2;
+                const bi = ((i + 1) % n) * 2;
+                const dx = out[bi] - out[ai];
+                const dy = out[bi + 1] - out[ai + 1];
+                const half = linkHalf(dx, dy, restLengths[i]);
+                const cx = dx * half;
+                const cy = dy * half;
+                if (anchorIndex === i) {
+                    out[bi] += -cx * 2;
+                    out[bi + 1] += -cy * 2;
+                } else if (anchorIndex === (i + 1) % n) {
+                    out[ai] += cx * 2;
+                    out[ai + 1] += cy * 2;
+                } else {
+                    out[ai] += cx;
+                    out[ai + 1] += cy;
+                    out[bi] += -cx;
+                    out[bi + 1] += -cy;
+                }
+            }
+        }
+        return out;
     }
 
     // Circle collision impulse: two bodies a and b, each {x, y, vx, vy,
@@ -163,6 +256,190 @@
         return 1 - Math.pow(1 - stiffness, scale);
     }
 
+    // Jet spool: one step of a jet's actual thrust easing toward its
+    // target. The share of the gap closed compounds through
+    // scaleStiffness, so the spool time is the same at any step rate.
+    // Spooling up (thrust magnitude growing toward the target: same
+    // sign, or current is 0, and |target| above |current|) uses the
+    // up stiffness, tuned so 0 to full reaches 90 percent in 0.35s.
+    // Everything else is spooling down, tuned so full to 10 percent
+    // remaining takes 0.30s.
+    const SPOOL_UP_STIFFNESS = 0.104;
+    const SPOOL_DOWN_STIFFNESS = 0.12;
+
+    function spoolStep(current, target, stepScale) {
+        const growing = (current === 0 || Math.sign(current) === Math.sign(target)) &&
+            Math.abs(target) > Math.abs(current);
+        const stiffness = growing ? SPOOL_UP_STIFFNESS : SPOOL_DOWN_STIFFNESS;
+        const share = scaleStiffness(stiffness, stepScale);
+        return current + (target - current) * share;
+    }
+
+    // Steering: one angular step. Differential thrust accelerates the
+    // rotation, water damps it, and the steering effect fades as
+    // forward speed builds. Constants are per tuned 60Hz frame and
+    // convert through stepScale and scaleDecay like the other rates.
+    const ANGULAR_ACCELERATION = 0.008;
+    const ANGULAR_DAMPING = 0.85;
+    const MAX_ANGULAR_SPEED = 0.07;
+    const STEER_SPEED_SENSITIVITY = 0.45;
+
+    function steeringStep(angularVelocity, angle, diff, forwardSpeed, stepScale) {
+        const steerEffect = 1 / (1 + Math.abs(forwardSpeed) * STEER_SPEED_SENSITIVITY);
+        const decay = scaleDecay(ANGULAR_DAMPING, stepScale);
+        // Exact compound of the tuned step: at stepScale 1 this is
+        // exactly (angularVelocity + drive) * ANGULAR_DAMPING, with
+        // drive = diff * ANGULAR_ACCELERATION * steerEffect. For a
+        // fractional step the drive share is (1 - decay) over
+        // (1 - ANGULAR_DAMPING), so substeps land on the same
+        // trajectory as full steps instead of drifting with the rate.
+        const drive = diff * ANGULAR_ACCELERATION * steerEffect *
+            ANGULAR_DAMPING * (1 - decay) / (1 - ANGULAR_DAMPING);
+        let nextAngularVelocity = angularVelocity * decay + drive;
+        if (nextAngularVelocity > MAX_ANGULAR_SPEED) nextAngularVelocity = MAX_ANGULAR_SPEED;
+        if (nextAngularVelocity < -MAX_ANGULAR_SPEED) nextAngularVelocity = -MAX_ANGULAR_SPEED;
+        const nextAngle = angle + nextAngularVelocity * stepScale;
+        return { angularVelocity: nextAngularVelocity, angle: nextAngle };
+    }
+
+    // Velocity: one step of the boat velocity split along its heading.
+    // The part along the heading is forward motion; the part across it
+    // is lateral drift. Thrust adds forward, forward water drag coasts
+    // the boat down, and the stronger lateral decay grips the drift
+    // away after a brief slide, instead of the velocity snapping to
+    // the heading. Heading convention: the forward axis is
+    // (cos(angle - PI/2), sin(angle - PI/2)) and the lateral axis is
+    // (-forwardY, forwardX). Constants are per tuned 60Hz frame and
+    // the decays compound through scaleDecay like the other rates.
+    // Returns {vx, vy, forward, lateral} with forward and lateral the
+    // post-step components along the heading. The speed clamp and the
+    // position integration stay in game.js.
+    const ACCELERATION = 0.09;
+    const WATER_RESISTANCE = 0.976; // forward water drag (coast-down rate)
+    const LATERAL_RESISTANCE = 0.92; // lateral grip: sideways velocity decays faster than forward
+
+    // Forward drag: one step of the forward velocity decay. The
+    // WATER_RESISTANCE share for the step compounds through
+    // scaleDecay, so the coast-down time is the same at any step
+    // rate and a negative forward speed decays toward zero
+    // symmetrically.
+    function dragStep(forward, stepScale) {
+        return forward * scaleDecay(WATER_RESISTANCE, stepScale);
+    }
+
+    function velocityStep(vx, vy, angle, totalPropulsion, stepScale) {
+        const fx = Math.cos(angle - Math.PI / 2);
+        const fy = Math.sin(angle - Math.PI / 2);
+        let forwardSpeed = vx * fx + vy * fy;
+        let lateralSpeed = vx * (-fy) + vy * fx;
+        const a = ACCELERATION * totalPropulsion;
+        const d = WATER_RESISTANCE;
+        const fStar = a * d / (1 - d);
+        forwardSpeed = fStar + (forwardSpeed - fStar) * scaleDecay(d, stepScale);
+        lateralSpeed *= scaleDecay(LATERAL_RESISTANCE, stepScale);
+        return {
+            vx: fx * forwardSpeed + (-fy) * lateralSpeed,
+            vy: fy * forwardSpeed + fx * lateralSpeed,
+            forward: forwardSpeed,
+            lateral: lateralSpeed
+        };
+    }
+
+    // Keyboard input map: adjust the jet slider values (percent, -100 to
+    // 100) for one sim step. keys is {w, a, s, d} booleans, sliders is
+    // {left, right} in percent, stepScale is the sim step span. Returns
+    // {leftTarget, rightTarget} in percent. Adjustments apply in w, s,
+    // a, d order, each moving 3 * stepScale with clamps at -100 and 100:
+    // w raises both, s lowers both, a lowers left and raises right, d
+    // raises left and lowers right. A NaN slider input is treated as 0.
+    function inputTargets(keys, sliders, stepScale) {
+        let left = sliders.left;
+        let right = sliders.right;
+        if (isNaN(left)) left = 0;
+        if (isNaN(right)) right = 0;
+        const keyboardForce = 3 * stepScale;
+        if (keys.w) {
+            left = Math.min(100, left + keyboardForce);
+            right = Math.min(100, right + keyboardForce);
+        }
+        if (keys.s) {
+            left = Math.max(-100, left - keyboardForce);
+            right = Math.max(-100, right - keyboardForce);
+        }
+        if (keys.a) {
+            left = Math.max(-100, left - keyboardForce);
+            right = Math.min(100, right + keyboardForce);
+        }
+        if (keys.d) {
+            left = Math.min(100, left + keyboardForce);
+            right = Math.max(-100, right - keyboardForce);
+        }
+        return { leftTarget: left, rightTarget: right };
+    }
+
+    // Isometric projection: 2:1 diamonds, elevation 26.57 degrees,
+    // world rotated 45 degrees. A unit world square maps to a diamond
+    // twice as wide as it is tall. World physics is unchanged: this
+    // is render only, plus the inverse for pointer aim. Values in,
+    // values out, no DOM.
+    function toIso(x, y) {
+        return { sx: x - y, sy: (x + y) / 2 };
+    }
+
+    function fromIso(sx, sy) {
+        return { x: sx / 2 + sy, y: sy - sx / 2 };
+    }
+
+    // Iso depth key: in iso space screen depth grows with x + y, so
+    // an object with a larger key sits lower on screen and draws
+    // later in painter order. Plain sum, nothing more.
+    function depthKey(x, y) {
+        return x + y;
+    }
+
+    // Integer iso projection for integer world coordinates: adds and
+    // one arithmetic shift only. sx is exact; sy is (x + y) / 2 with
+    // the shift rounding toward negative infinity, so sy is within
+    // 0.5px of toIso always (exactly equal when x + y is even).
+    function toIsoInt(x, y) {
+        return { sx: x - y, sy: (x + y) >> 1 };
+    }
+
+    // Trig lookup table: sine over one full turn, 3600 entries at
+    // 0.1 degree steps, built once at module load (runtime values,
+    // not source bytes). fastSin and fastCos wrap the angle into
+    // 0 to 2 PI, look up the table, and linearly interpolate between
+    // adjacent entries. The interpolation error bound is the step
+    // squared over 8, about 4e-7, well under the 1e-5 target that
+    // qa/probe-o4.mjs measures.
+    const SIN_TABLE_SIZE = 3600;
+    const SIN_TABLE_STEP = (Math.PI * 2) / SIN_TABLE_SIZE;
+    const SIN_TABLE = [];
+    for (let i = 0; i < SIN_TABLE_SIZE; i++) {
+        SIN_TABLE.push(Math.sin(i * SIN_TABLE_STEP));
+    }
+
+    function sinTableLookup(wrapped) {
+        const scaled = wrapped / SIN_TABLE_STEP;
+        let index = Math.floor(scaled);
+        const frac = scaled - index;
+        if (index >= SIN_TABLE_SIZE) index -= SIN_TABLE_SIZE;
+        const next = index + 1 >= SIN_TABLE_SIZE ? 0 : index + 1;
+        const a = SIN_TABLE[index];
+        return a + (SIN_TABLE[next] - a) * frac;
+    }
+
+    function fastSin(angle) {
+        let wrapped = angle % (Math.PI * 2);
+        if (wrapped < 0) wrapped += Math.PI * 2;
+        return sinTableLookup(wrapped);
+    }
+
+    // Cosine is the same table read a quarter turn ahead.
+    function fastCos(angle) {
+        return fastSin(angle + Math.PI / 2);
+    }
+
     root.SubGeo = {
         dist: dist,
         circleCenter: circleCenter,
@@ -171,8 +448,21 @@
         isInsideChain: isInsideChain,
         springDisplacement: springDisplacement,
         linkCorrection: linkCorrection,
+        ropeStep: ropeStep,
+        ropeStepArrays: ropeStepArrays,
         collisionImpulse: collisionImpulse,
         scaleDecay: scaleDecay,
-        scaleStiffness: scaleStiffness
+        scaleStiffness: scaleStiffness,
+        spoolStep: spoolStep,
+        steeringStep: steeringStep,
+        dragStep: dragStep,
+        velocityStep: velocityStep,
+        inputTargets: inputTargets,
+        toIso: toIso,
+        fromIso: fromIso,
+        depthKey: depthKey,
+        toIsoInt: toIsoInt,
+        fastSin: fastSin,
+        fastCos: fastCos
     };
 })(typeof window !== 'undefined' ? window : globalThis);

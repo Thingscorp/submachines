@@ -1,6 +1,12 @@
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
 
+// Iso view (T11c): toIso spans sx -600 to 800, sy 0 to 700 for
+// this 800 by 600 world; scale min(800/1400, 600/700) = 4/7.
+const ISO_SCALE = 4 / 7;
+const ISO_OFF_X = 2400 / 7;
+const ISO_OFF_Y = 100;
+
 const leftJet = document.getElementById('leftJet');
 const rightJet = document.getElementById('rightJet');
 
@@ -10,6 +16,96 @@ const rightJet = document.getElementById('rightJet');
 // phase spread from the next, so deployed buoys do not bob in unison.
 // Written once at construction, read only by Buoy.draw.
 let buoyBobSeq = 0;
+
+// O2 sprite pre-render: the static buoy art is baked once per body
+// color into an offscreen canvas (see buoySprite below), and the
+// per-frame buoy draw is one drawImage plus the time-based thruster
+// puffs. drawBuoyArt is the single copy of the art: the bake runs it
+// onto the sprite canvas, and nothing else calls it.
+const buoySprites = {};
+function drawBuoyArt(ctx, x, y, radius, height, shadowColor, bodyColor) {
+    // Bottom ellipse (shadow)
+    ctx.beginPath();
+    ctx.ellipse(x, y + height/2, radius, radius/3, 0, 0, 2 * Math.PI);
+    ctx.fillStyle = shadowColor;
+    ctx.fill();
+
+    // Link arms: rigid struts protruding from both sides of the body
+    // at mid-height, tipped with a hook knob, so neighboring buoys
+    // link to each other (from Russ's sketch, the enlarged buoy
+    // detail). Drawn before the body so the roots tuck under it.
+    // Render-only: collision and chain logic do not read these.
+    ctx.fillStyle = '#3a3a42';
+    const armLen = 7; // how far each arm sticks out past the body
+    const armH = 3; // arm thickness
+    ctx.fillRect(x - radius - armLen, y - armH/2, armLen, armH);
+    ctx.fillRect(x + radius, y - armH/2, armLen, armH);
+    ctx.beginPath();
+    ctx.arc(x - radius - armLen, y, 2.2, 0, 2 * Math.PI);
+    ctx.arc(x + radius + armLen, y, 2.2, 0, 2 * Math.PI);
+    ctx.fill();
+
+    // Main cylinder body
+    ctx.fillStyle = bodyColor;
+    ctx.fillRect(x - radius, y - height/2, radius * 2, height);
+    
+    // Top ellipse (highlight)
+    ctx.beginPath();
+    ctx.ellipse(x, y - height/2, radius, radius/3, 0, 0, 2 * Math.PI);
+    ctx.fillStyle = bodyColor;
+    ctx.fill();
+    
+    // Top highlight for 3D effect
+    ctx.beginPath();
+    ctx.ellipse(x, y - height/2, radius, radius/3, 0, 0, 2 * Math.PI);
+    ctx.fillStyle = 'lightblue';
+    ctx.fill();
+
+    // Ribbing: horizontal bands across the body, as drawn on the
+    // enlarged buoy in Russ's sketch. A translucent dark stroke so
+    // the bands read on every state color. Render-only.
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+    ctx.lineWidth = 1.6;
+    for (const ribY of [-height/4, 0, height/4]) {
+        ctx.beginPath();
+        ctx.moveTo(x - radius, y + ribY);
+        ctx.lineTo(x + radius, y + ribY);
+        ctx.stroke();
+    }
+
+    // Thruster housings: small triangles at the top and bottom of the
+    // buoy (from Russ's sketch), along the buoy's vertical axis.
+    const hw = radius * 0.55; // half-width of the housing base
+    const hh = 7; // housing height
+    ctx.fillStyle = '#3a3a42';
+    ctx.beginPath();
+    ctx.moveTo(x - hw, y - height/2 - 1);
+    ctx.lineTo(x + hw, y - height/2 - 1);
+    ctx.lineTo(x, y - height/2 - 1 - hh);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(x - hw, y + height/2 + 1);
+    ctx.lineTo(x + hw, y + height/2 + 1);
+    ctx.lineTo(x, y + height/2 + 1 + hh);
+    ctx.closePath();
+    ctx.fill();
+}
+function buoySprite(bodyColor, radius, height, shadowColor) {
+    let spr = buoySprites[bodyColor];
+    if (spr) return spr;
+    const armLen = 7; // how far each arm sticks out past the body
+    const hh = 7; // thruster housing height
+    const cx = radius + armLen + 2.2 + 2; // knob reach plus padding
+    const cy = height / 2 + 1 + hh + 2; // housing reach plus padding
+    const cv = document.createElement('canvas');
+    cv.width = Math.ceil(cx * 2);
+    cv.height = Math.ceil(cy * 2);
+    drawBuoyArt(cv.getContext('2d'), cx, cy, radius, height, shadowColor, bodyColor);
+    spr = { canvas: cv, cx: cx, cy: cy };
+    buoySprites[bodyColor] = spr;
+    return spr;
+}
 
 function Buoy(x, y) {
     this.x = x;
@@ -73,72 +169,12 @@ function Buoy(x, y) {
             bodyColor = 'yellow';
         }
         
-        // Bottom ellipse (shadow)
-        ctx.beginPath();
-        ctx.ellipse(this.x, this.y + this.height/2, this.radius, this.radius/3, 0, 0, 2 * Math.PI);
-        ctx.fillStyle = this.shadowColor;
-        ctx.fill();
+        const spr = buoySprite(bodyColor, this.radius, this.height, this.shadowColor);
+        ctx.drawImage(spr.canvas, this.x - spr.cx, this.y - spr.cy);
 
-        // Link arms: rigid struts protruding from both sides of the body
-        // at mid-height, tipped with a hook knob, so neighboring buoys
-        // link to each other (from Russ's sketch, the enlarged buoy
-        // detail). Drawn before the body so the roots tuck under it.
-        // Render-only: collision and chain logic do not read these.
-        ctx.fillStyle = '#3a3a42';
-        const armLen = 7; // how far each arm sticks out past the body
-        const armH = 3; // arm thickness
-        ctx.fillRect(this.x - this.radius - armLen, this.y - armH/2, armLen, armH);
-        ctx.fillRect(this.x + this.radius, this.y - armH/2, armLen, armH);
-        ctx.beginPath();
-        ctx.arc(this.x - this.radius - armLen, this.y, 2.2, 0, 2 * Math.PI);
-        ctx.arc(this.x + this.radius + armLen, this.y, 2.2, 0, 2 * Math.PI);
-        ctx.fill();
-
-        // Main cylinder body
-        ctx.fillStyle = bodyColor;
-        ctx.fillRect(this.x - this.radius, this.y - this.height/2, this.radius * 2, this.height);
-        
-        // Top ellipse (highlight)
-        ctx.beginPath();
-        ctx.ellipse(this.x, this.y - this.height/2, this.radius, this.radius/3, 0, 0, 2 * Math.PI);
-        ctx.fillStyle = bodyColor;
-        ctx.fill();
-        
-        // Top highlight for 3D effect
-        ctx.beginPath();
-        ctx.ellipse(this.x, this.y - this.height/2, this.radius, this.radius/3, 0, 0, 2 * Math.PI);
-        ctx.fillStyle = 'lightblue';
-        ctx.fill();
-
-        // Ribbing: horizontal bands across the body, as drawn on the
-        // enlarged buoy in Russ's sketch. A translucent dark stroke so
-        // the bands read on every state color. Render-only.
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
-        ctx.lineWidth = 1.6;
-        for (const ribY of [-this.height/4, 0, this.height/4]) {
-            ctx.beginPath();
-            ctx.moveTo(this.x - this.radius, this.y + ribY);
-            ctx.lineTo(this.x + this.radius, this.y + ribY);
-            ctx.stroke();
-        }
-
-        // Thruster housings: small triangles at the top and bottom of the
-        // buoy (from Russ's sketch), along the buoy's vertical axis.
+        // Thruster housing reach, used by the exhaust puffs below.
         const hw = this.radius * 0.55; // half-width of the housing base
         const hh = 7; // housing height
-        ctx.fillStyle = '#3a3a42';
-        ctx.beginPath();
-        ctx.moveTo(this.x - hw, this.y - this.height/2 - 1);
-        ctx.lineTo(this.x + hw, this.y - this.height/2 - 1);
-        ctx.lineTo(this.x, this.y - this.height/2 - 1 - hh);
-        ctx.closePath();
-        ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(this.x - hw, this.y + this.height/2 + 1);
-        ctx.lineTo(this.x + hw, this.y + this.height/2 + 1);
-        ctx.lineTo(this.x, this.y + this.height/2 + 1 + hh);
-        ctx.closePath();
-        ctx.fill();
 
         // Exhaust puffs: a short puff on the firing side that fades within
         // 200ms after the thruster last fired. Render-only, reads timestamps.
@@ -251,6 +287,7 @@ function Buoy(x, y) {
 // Game variables
 let boat;
 let waterImage;
+let drawPool = []; // Reused T11b depth draw entries {key, obj}; grows on demand, never shrinks
 
 // New globals for buoy chain mechanics
 let chainClosed = false;
@@ -271,6 +308,19 @@ let boatIsInsideCircle = false;
 // can read them; var at top level also exposes window.ammo/window.bearings.
 var ammo = 12; // bearings left in the glass chamber; full is 12
 var bearings = []; // in-flight bearings: {x, y, vx, vy, traveled}
+// Bearing object pool (O1 flat-data): 16 preallocated slot objects
+// cycle through the bearings array, so firing and despawning never
+// allocate a bearing object. bearingFree holds the slots that are
+// not in flight; a finished bearing returns its slot there, and
+// firing at a full pool reuses the oldest in-flight slot instead.
+const BEARING_POOL_SIZE = 16;
+var bearingPool = [];
+var bearingFree = [];
+for (let poolI = 0; poolI < BEARING_POOL_SIZE; poolI++) {
+    const slot = { x: 0, y: 0, vx: 0, vy: 0, traveled: 0 };
+    bearingPool.push(slot);
+    bearingFree.push(slot);
+}
 const CANNON_FULL_AMMO = 12;
 const BEARING_SPEED = 7; // px per tuned 60Hz frame along the cannon angle
 const BEARING_MAX_RANGE = 420; // px of straight travel before despawn
@@ -288,7 +338,7 @@ const BEARING_MAX_RANGE = 420; // px of straight travel before despawn
 // in the fixed-step simulation: fast, but never an instant snap.
 var cannonAngle = 0; // current turret angle; rests at boat.angle until aimed
 var cannonTargetAngle = 0; // angle the turret is slewing toward
-var pointerX = 0; // last pointer position over the canvas, canvas coords
+var pointerX = 0; // last pointer position over the canvas, world coords
 var pointerY = 0;
 var pointerAimActive = false; // true once the pointer first moves over the canvas
 const CANNON_SLEW_RATE = 6.5; // rad per second: a 180 degree turn takes about 0.48s
@@ -346,8 +396,37 @@ let simAccumulator = 0; // unconsumed frame time, in seconds
 // no simulation code reads them, so they can never change a physics
 // outcome. Wake points remember where the stern was and how fast the
 // boat was moving; ripples remember where a deploy or hook happened.
-let wakeTrail = []; // {x, y, born, speed, angle}, oldest first
-let rippleRings = []; // {x, y, born, maxR, rgb}
+// Flat stores (O1 flat-data): wake points and ripple rings live in
+// preallocated typed arrays inside one store object each, so the
+// render paths never allocate per frame. Top-level vars like
+// bearings, so qa probes can read the stores from the page.
+// Wake: a ring buffer of capacity 64 holding at most 60 live points
+// (the old cap); head is the oldest live slot and count the live
+// count, and drawing iterates oldest first from head. Ripple: live
+// slots are 0 to count - 1 of capacity 128; the rgb strings ride in
+// a preallocated plain array alongside the numeric fields.
+const WAKE_CAPACITY = 64;
+const WAKE_MAX_POINTS = 60;
+var wakeTrail = {
+    x: new Float64Array(WAKE_CAPACITY),
+    y: new Float64Array(WAKE_CAPACITY),
+    born: new Float64Array(WAKE_CAPACITY),
+    speed: new Float64Array(WAKE_CAPACITY),
+    angle: new Float64Array(WAKE_CAPACITY),
+    head: 0,
+    count: 0,
+    capacity: WAKE_CAPACITY
+};
+const RIPPLE_CAPACITY = 128;
+var rippleRings = {
+    x: new Float64Array(RIPPLE_CAPACITY),
+    y: new Float64Array(RIPPLE_CAPACITY),
+    born: new Float64Array(RIPPLE_CAPACITY),
+    maxR: new Float64Array(RIPPLE_CAPACITY),
+    rgb: new Array(RIPPLE_CAPACITY),
+    count: 0,
+    capacity: RIPPLE_CAPACITY
+};
 let juicePrevBuoyCount = 0; // buoy count at the previous render
 let juicePrevTowing = false; // towing flag at the previous render
 let juicePrevBoatX = null; // boat position at the previous render
@@ -397,9 +476,15 @@ function resetGame() {
     prevBoatDistanceToCenter = 0;
     boatIsInsideCircle = false;
     
-    // Reset cannon ammo and clear in-flight bearings
+    // Reset cannon ammo and clear in-flight bearings. The bearings
+    // array instance is kept (the gate reads it across resets): only
+    // its length goes to 0, and every pool slot becomes free again.
     ammo = CANNON_FULL_AMMO;
-    bearings = [];
+    bearings.length = 0;
+    bearingFree.length = 0;
+    for (let i = 0; i < bearingPool.length; i++) {
+        bearingFree.push(bearingPool[i]);
+    }
 
     // Reset the cannon swivel: no pointer aim yet, turret rests at the
     // boat heading (boat.angle was reset to 0 above).
@@ -599,29 +684,37 @@ function segmentLengths(buoys, closed) {
 // so the solve never undoes the hook spring step that moved it. A rest
 // length list that does not match the link count means the chain
 // changed shape since capture: the solve is skipped, never guessed.
+// Preallocated flat buffers for the rope solve (O1 flat-data): the
+// buoy positions move into ropePositions as interleaved x, y values,
+// SubGeo.ropeStepArrays solves into ropeOut, and the results write
+// back onto the buoy objects, so the solve allocates nothing per
+// step. Capacity is in buoys and starts at 512; it grows once, to
+// the next doubling, only if a chain ever exceeds it.
+let ropeCapacity = 512;
+let ropePositions = new Float64Array(ropeCapacity * 2);
+let ropeOut = new Float64Array(ropeCapacity * 2);
+
+function ensureRopeCapacity(n) {
+    if (n <= ropeCapacity) return;
+    let next = ropeCapacity;
+    while (next < n) next *= 2;
+    ropePositions = new Float64Array(next * 2);
+    ropeOut = new Float64Array(next * 2);
+    ropeCapacity = next;
+}
+
 function solveRopeConstraints(buoys, restLengths, closed, anchor) {
+    const anchorIndex = anchor ? buoys.indexOf(anchor) : -1;
     const n = buoys.length;
-    if (n < 2) return;
-    const linkCount = closed ? n : n - 1;
-    if (restLengths.length !== linkCount) return;
-    for (let iter = 0; iter < ROPE_ITERATIONS; iter++) {
-        for (let i = 0; i < linkCount; i++) {
-            const a = buoys[i];
-            const b = buoys[(i + 1) % n];
-            const corr = SubGeo.linkCorrection(a, b, restLengths[i]);
-            if (anchor && a === anchor) {
-                b.x += corr.b.x * 2;
-                b.y += corr.b.y * 2;
-            } else if (anchor && b === anchor) {
-                a.x += corr.a.x * 2;
-                a.y += corr.a.y * 2;
-            } else {
-                a.x += corr.a.x;
-                a.y += corr.a.y;
-                b.x += corr.b.x;
-                b.y += corr.b.y;
-            }
-        }
+    ensureRopeCapacity(n);
+    for (let i = 0; i < n; i++) {
+        ropePositions[i * 2] = buoys[i].x;
+        ropePositions[i * 2 + 1] = buoys[i].y;
+    }
+    SubGeo.ropeStepArrays(ropePositions, n, restLengths, closed, anchorIndex, ROPE_ITERATIONS, ropeOut);
+    for (let i = 0; i < n; i++) {
+        buoys[i].x = ropeOut[i * 2];
+        buoys[i].y = ropeOut[i * 2 + 1];
     }
 }
 
@@ -635,16 +728,110 @@ function loadAssets() {
     };
 }
 
-// Draw the water background only when the image actually loaded.
-// A broken image passed to drawImage throws InvalidStateError, which
-// killed the whole game loop on the first frame.
-function drawWater() {
-    if (waterImage && waterImage.complete && waterImage.naturalWidth > 0) {
-        ctx.drawImage(waterImage, 0, 0, canvas.width, canvas.height);
+// O3 static layer cache: the water and the faint grid never
+// change, so they are baked once into an offscreen canvas in
+// world space (800 by 600, identity transform). Per frame
+// drawWater is one drawImage of that layer, inside the iso
+// transform where the water drew before. If the water image
+// loads after a fallback bake, the next drawWater rebakes.
+const staticLayer = document.createElement('canvas');
+staticLayer.width = 800;
+staticLayer.height = 600;
+const staticCtx = staticLayer.getContext('2d');
+let staticBaked = false;
+let staticUsedImage = false;
+
+function bakeStaticLayer() {
+    // The old drawWater body, moved faithfully: the loaded image
+    // over the world rect, or the fallback fill. A broken image
+    // passed to drawImage throws InvalidStateError, so the image
+    // is drawn only when it actually loaded.
+    staticUsedImage = !!(waterImage && waterImage.complete && waterImage.naturalWidth > 0);
+    if (staticUsedImage) {
+        staticCtx.drawImage(waterImage, 0, 0, 800, 600);
     } else {
-        ctx.fillStyle = '#2b7f8f';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        staticCtx.fillStyle = '#2b7f8f';
+        staticCtx.fillRect(0, 0, 800, 600);
     }
+    // Faint diamond grid: world lines every 100px, one path, the
+    // same lines render() used to stroke every frame.
+    staticCtx.beginPath();
+    for (let g = 0; g <= 800; g += 100) { staticCtx.moveTo(g, 0); staticCtx.lineTo(g, 600); }
+    for (let g = 0; g <= 600; g += 100) { staticCtx.moveTo(0, g); staticCtx.lineTo(800, g); }
+    staticCtx.strokeStyle = 'rgba(255,255,255,0.07)';
+    staticCtx.stroke();
+    staticBaked = true;
+}
+
+function drawWater() {
+    const imageReady = !!(waterImage && waterImage.complete && waterImage.naturalWidth > 0);
+    if (!staticBaked || (imageReady && !staticUsedImage)) bakeStaticLayer();
+    ctx.drawImage(staticLayer, 0, 0);
+}
+
+// O2 sprite pre-render: the static hull art (hull outline, armored
+// deck plate and seams, stern jet exhaust blocks) is baked once per
+// rotation bucket, 64 buckets over the full turn, into a 104 by 104
+// offscreen canvas. Per frame the hull is one drawImage with no
+// ctx.rotate; only the dynamic overlays still draw rotated.
+// drawBoatHull is the single copy of the static art.
+const boatHullSprites = new Array(64).fill(null);
+function drawBoatHull(ctx, width, height) {
+    // White armored hull (Jun 2025 mini battle boat): the same 66x72
+    // outline as before, plated white with a dark armor rim.
+    ctx.beginPath();
+    ctx.moveTo(-width / 2, height / 2);
+    ctx.lineTo(width / 2, height / 2);
+    ctx.lineTo(width / 2, -height / 2 + 20);
+    ctx.lineTo(0, -height / 2);
+    ctx.lineTo(-width / 2, -height / 2 + 20);
+    ctx.closePath();
+    ctx.fillStyle = '#f4f6f8';
+    ctx.fill();
+    ctx.strokeStyle = '#7d8890';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    // Armored deck: an inset plate with seam lines between armor panels.
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(-width / 2 + 5, height / 2 - 5);
+    ctx.lineTo(width / 2 - 5, height / 2 - 5);
+    ctx.lineTo(width / 2 - 5, -height / 2 + 24);
+    ctx.lineTo(0, -height / 2 + 5);
+    ctx.lineTo(-width / 2 + 5, -height / 2 + 24);
+    ctx.closePath();
+    ctx.fillStyle = '#e3e8ed';
+    ctx.fill();
+    ctx.strokeStyle = '#b9c2c9';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+    // Deck plate seams split the deck into three armor plates.
+    ctx.beginPath();
+    ctx.moveTo(-28, -14);
+    ctx.lineTo(28, -14);
+    ctx.moveTo(-28, 24);
+    ctx.lineTo(28, 24);
+    ctx.strokeStyle = '#c3ccd3';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    // Stern jet exhaust blocks at the hull corners.
+    ctx.fillStyle = '#3d444b';
+    ctx.fillRect(-width / 2, height / 2 - 5, 5, 5);
+    ctx.fillRect(width / 2 - 5, height / 2 - 5, 5, 5);
+}
+function boatHullSprite(bucket, width, height) {
+    let cv = boatHullSprites[bucket];
+    if (cv) return cv;
+    cv = document.createElement('canvas');
+    cv.width = 104;
+    cv.height = 104;
+    const c = cv.getContext('2d');
+    c.translate(52, 52);
+    c.rotate(bucket * (2 * Math.PI) / 64);
+    drawBoatHull(c, width, height);
+    boatHullSprites[bucket] = cv;
+    return cv;
 }
 
 boat = {
@@ -692,45 +879,9 @@ deployBuoy: function() {
 draw: function() {
         ctx.save();
         ctx.translate(this.x, this.y);
+        const hullBucket = ((Math.round(this.angle / (2 * Math.PI) * 64) % 64) + 64) % 64;
+        ctx.drawImage(boatHullSprite(hullBucket, this.width, this.height), -52, -52);
         ctx.rotate(this.angle);
-        // White armored hull (Jun 2025 mini battle boat): the same 66x72
-        // outline as before, plated white with a dark armor rim.
-        ctx.beginPath();
-        ctx.moveTo(-this.width / 2, this.height / 2);
-        ctx.lineTo(this.width / 2, this.height / 2);
-        ctx.lineTo(this.width / 2, -this.height / 2 + 20);
-        ctx.lineTo(0, -this.height / 2);
-        ctx.lineTo(-this.width / 2, -this.height / 2 + 20);
-        ctx.closePath();
-        ctx.fillStyle = '#f4f6f8';
-        ctx.fill();
-        ctx.strokeStyle = '#7d8890';
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-        // Armored deck: an inset plate with seam lines between armor panels.
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(-this.width / 2 + 5, this.height / 2 - 5);
-        ctx.lineTo(this.width / 2 - 5, this.height / 2 - 5);
-        ctx.lineTo(this.width / 2 - 5, -this.height / 2 + 24);
-        ctx.lineTo(0, -this.height / 2 + 5);
-        ctx.lineTo(-this.width / 2 + 5, -this.height / 2 + 24);
-        ctx.closePath();
-        ctx.fillStyle = '#e3e8ed';
-        ctx.fill();
-        ctx.strokeStyle = '#b9c2c9';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.restore();
-        // Deck plate seams split the deck into three armor plates.
-        ctx.beginPath();
-        ctx.moveTo(-28, -14);
-        ctx.lineTo(28, -14);
-        ctx.moveTo(-28, 24);
-        ctx.lineTo(28, 24);
-        ctx.strokeStyle = '#c3ccd3';
-        ctx.lineWidth = 1;
-        ctx.stroke();
         // Forward mini-cannon (Jun 2025 boat design): turret at the bow.
         // The barrel swivels at its own angle (cannonAngle), not the boat
         // angle: this draw call is already rotated by boat.angle, so the
@@ -758,11 +909,6 @@ draw: function() {
         ctx.arc(0, -23, 4, 0, 2 * Math.PI);
         ctx.fillStyle = '#5d6670';
         ctx.fill();
-        // Stern jet exhaust blocks at the hull corners.
-        ctx.fillStyle = '#3d444b';
-        ctx.fillRect(-this.width / 2, this.height / 2 - 5, 5, 5);
-        ctx.fillRect(this.width / 2 - 5, this.height / 2 - 5, 5, 5);
-
         // Jet exhaust puffs (render-only): one plume per stern jet,
         // scaled by that jet's actual spooled thrust from updateBoat
         // (leftThrust and rightThrust), so a jet at full spool throws a
@@ -1024,18 +1170,7 @@ function updateChainHud() {
 const DEPLOY_DISTANCE = 30;  // Fixed distance from the boat's bow for the first buoy
 const BUOY_SPACING = 20;    // Distance between consecutive buoys
 const BOAT_DRAG = 0.015;
-const ACCELERATION = 0.09;
 const MAX_SPEED = 3;
-const WATER_RESISTANCE = 0.976; // forward water drag, per tuned frame (coast-down rate)
-// Boat dynamics (phase 2, Bar A). All rates are per tuned 60Hz frame and
-// convert to a sim step through stepScale, SubGeo.scaleDecay, and
-// SubGeo.scaleStiffness, in the same style as the fixed timestep core.
-const LATERAL_RESISTANCE = 0.92; // lateral grip: sideways velocity decays faster than forward, so the boat slides a little in a turn, then grips
-const JET_SPOOL_STIFFNESS = 0.12; // share of the gap to the slider target each jet's thrust closes per tuned frame: the jets spool up and down instead of snapping
-const ANGULAR_ACCELERATION = 0.006; // rad per tuned frame per frame, per unit of differential thrust
-const ANGULAR_DAMPING = 0.82; // angular velocity decay per tuned frame
-const MAX_ANGULAR_SPEED = 0.045; // rad per tuned frame, safety cap only
-const STEER_SPEED_SENSITIVITY = 0.45; // steering effect divides by 1 plus forward speed times this, so the boat is less twitchy at speed and differential thrust still turns it at low speed
 // Buoy dynamics (phase 2, Bar A): buoys are physical bodies with velocity
 // and mass (boat 4, buoy 1). Boat-buoy contact is a circle impulse
 // collision (SubGeo.collisionImpulse) with this restitution, so the boat
@@ -1096,14 +1231,17 @@ function updateHookSlider(dtSec) {
     }
 }
 
-// Pointer aim: moving the pointer over the canvas records its position
-// in canvas coordinates and starts the swivel tracking it. Listening
-// only records state; the slew itself runs in stepSimulation.
+// Pointer aim: records the pointer position in world coordinates
+// (canvas pixel back through the iso view via SubGeo.fromIso) and
+// starts the swivel tracking it. The slew runs in stepSimulation.
 function recordPointerAim(event) {
     const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    pointerX = (event.clientX - rect.left) * (canvas.width / rect.width);
-    pointerY = (event.clientY - rect.top) * (canvas.height / rect.height);
+    const px = (event.clientX - rect.left) * (canvas.width / rect.width);
+    const py = (event.clientY - rect.top) * (canvas.height / rect.height);
+    const w = SubGeo.fromIso((px - ISO_OFF_X) / ISO_SCALE, (py - ISO_OFF_Y) / ISO_SCALE);
+    pointerX = w.x;
+    pointerY = w.y;
     pointerAimActive = true;
 }
 canvas.addEventListener('mousemove', recordPointerAim);
@@ -1126,13 +1264,25 @@ function fireCannon() {
     // lands 37px ahead of centre, matching the old 36px bow spawn.
     const fx = Math.cos(boat.angle - Math.PI / 2);
     const fy = Math.sin(boat.angle - Math.PI / 2);
-    bearings.push({
-        x: boat.x + 23 * fx + 14 * dx,
-        y: boat.y + 23 * fy + 14 * dy,
-        vx: dx * BEARING_SPEED,
-        vy: dy * BEARING_SPEED,
-        traveled: 0
-    });
+    // Take a slot from the bearing pool: a free slot when one is
+    // free, otherwise the oldest in-flight slot (bearings[0], moved
+    // out by hand so the array instance and order of the rest hold).
+    let slot;
+    if (bearingFree.length > 0) {
+        slot = bearingFree.pop();
+    } else {
+        slot = bearings[0];
+        for (let i = 1; i < bearings.length; i++) {
+            bearings[i - 1] = bearings[i];
+        }
+        bearings.length--;
+    }
+    slot.x = boat.x + 23 * fx + 14 * dx;
+    slot.y = boat.y + 23 * fy + 14 * dy;
+    slot.vx = dx * BEARING_SPEED;
+    slot.vy = dy * BEARING_SPEED;
+    slot.traveled = 0;
+    bearings.push(slot);
 }
 
 // Bearings fly straight and despawn past max range. They are render and
@@ -1146,7 +1296,12 @@ function updateBearings(stepScale) {
         b.y += b.vy * stepScale;
         b.traveled += BEARING_SPEED * stepScale;
         if (b.traveled >= BEARING_MAX_RANGE) {
-            bearings.splice(i, 1);
+            // Remove by swapping the last element into this place,
+            // and return the finished slot to the bearing pool.
+            const last = bearings.length - 1;
+            bearings[i] = bearings[last];
+            bearings.length--;
+            bearingFree.push(b);
         }
     }
 }
@@ -1170,14 +1325,14 @@ function updateBoat(stepScale) {
     const leftTarget = parseInt(leftJet.value, 10) / 100;
     const rightTarget = parseInt(rightJet.value, 10) / 100;
 
-    // Jet spool: each jet's actual thrust eases toward its slider target,
-    // closing a dt-scaled share of the remaining gap per step. Thrust
-    // ramps up when a jet is opened and winds down when it is cut, so
-    // the boat never gains or reverses thrust instantly. The two jets
-    // spool independently.
-    const spoolShare = SubGeo.scaleStiffness(JET_SPOOL_STIFFNESS, stepScale);
-    boat.leftThrust += (leftTarget - boat.leftThrust) * spoolShare;
-    boat.rightThrust += (rightTarget - boat.rightThrust) * spoolShare;
+    // Jet spool: each jet's actual thrust eases toward its slider target
+    // through SubGeo.spoolStep, which closes a dt-scaled share of the
+    // remaining gap per step, spooling up slower than it winds down.
+    // Thrust ramps up when a jet is opened and winds down when it is
+    // cut, so the boat never gains or reverses thrust instantly. The
+    // two jets spool independently.
+    boat.leftThrust = SubGeo.spoolStep(boat.leftThrust, leftTarget, stepScale);
+    boat.rightThrust = SubGeo.spoolStep(boat.rightThrust, rightTarget, stepScale);
 
     // Forward speed along the current heading, before this step's turn.
     // Steering effect is judged on it below.
@@ -1190,30 +1345,17 @@ function updateBoat(stepScale) {
     // builds (less twitchy at speed; at low speed the differential is
     // undiminished, which is what turns the boat in place).
     const propulsionDifference = boat.leftThrust - boat.rightThrust;
-    const steerEffect = 1 / (1 + Math.abs(preForward) * STEER_SPEED_SENSITIVITY);
-    boat.angularVelocity += propulsionDifference * ANGULAR_ACCELERATION * steerEffect * stepScale;
-    boat.angularVelocity *= SubGeo.scaleDecay(ANGULAR_DAMPING, stepScale);
-    if (boat.angularVelocity > MAX_ANGULAR_SPEED) boat.angularVelocity = MAX_ANGULAR_SPEED;
-    if (boat.angularVelocity < -MAX_ANGULAR_SPEED) boat.angularVelocity = -MAX_ANGULAR_SPEED;
-    boat.angle += boat.angularVelocity * stepScale;
+    const steering = SubGeo.steeringStep(boat.angularVelocity, boat.angle, propulsionDifference, preForward, stepScale);
+    boat.angularVelocity = steering.angularVelocity;
+    boat.angle = steering.angle;
 
-    // Decompose velocity along the new heading. The part along the
-    // heading is forward motion; the part across it is lateral drift.
-    // Thrust adds forward, forward water drag coasts the boat down,
-    // and the stronger lateral decay grips the drift away after a
-    // brief slide, instead of the velocity snapping to the heading.
-    const fx = Math.cos(boat.angle - Math.PI / 2);
-    const fy = Math.sin(boat.angle - Math.PI / 2);
-    let forwardSpeed = boat.velocityX * fx + boat.velocityY * fy;
-    let lateralSpeed = boat.velocityX * (-fy) + boat.velocityY * fx;
-
+    // Velocity along the new heading: the pure step in geometry.js
+    // splits forward and lateral, adds thrust, applies forward drag
+    // and lateral grip, and recomposes the velocity.
     const totalPropulsion = (boat.leftThrust + boat.rightThrust) * 0.5;
-    forwardSpeed += ACCELERATION * totalPropulsion * stepScale;
-    forwardSpeed *= SubGeo.scaleDecay(WATER_RESISTANCE, stepScale);
-    lateralSpeed *= SubGeo.scaleDecay(LATERAL_RESISTANCE, stepScale);
-
-    boat.velocityX = fx * forwardSpeed + (-fy) * lateralSpeed;
-    boat.velocityY = fy * forwardSpeed + fx * lateralSpeed;
+    const velocity = SubGeo.velocityStep(boat.velocityX, boat.velocityY, boat.angle, totalPropulsion, stepScale);
+    boat.velocityX = velocity.vx;
+    boat.velocityY = velocity.vy;
 
     // Limit speed (velocity units stay per tuned frame)
     const speed = Math.sqrt(boat.velocityX * boat.velocityX + boat.velocityY * boat.velocityY);
@@ -1588,9 +1730,25 @@ function stepSimulation(dtSec) {
     updateBearings(stepScale);
 }
 
-// Spawn one expanding ripple ring (render-only).
+// Spawn one expanding ripple ring (render-only). Writes the next
+// slot of the flat ripple store; when the store is full, the oldest
+// live slot (smallest born) is overwritten instead.
 function spawnRipple(x, y, maxR, rgb) {
-    rippleRings.push({ x: x, y: y, born: Date.now(), maxR: maxR, rgb: rgb });
+    let idx;
+    if (rippleRings.count < rippleRings.capacity) {
+        idx = rippleRings.count;
+        rippleRings.count++;
+    } else {
+        idx = 0;
+        for (let i = 1; i < rippleRings.count; i++) {
+            if (rippleRings.born[i] < rippleRings.born[idx]) idx = i;
+        }
+    }
+    rippleRings.x[idx] = x;
+    rippleRings.y[idx] = y;
+    rippleRings.born[idx] = Date.now();
+    rippleRings.maxR[idx] = maxR;
+    rippleRings.rgb[idx] = rgb;
 }
 
 // Watch for the two events that raise ripples, seen from the render
@@ -1623,11 +1781,15 @@ function drawWake() {
     const speed = Math.sqrt(boat.velocityX * boat.velocityX + boat.velocityY * boat.velocityY);
 
     // A teleport (reset) starts a fresh trail instead of streaking the
-    // wake across the jump.
+    // wake across the jump: the ring buffer just empties, the store
+    // and its arrays are never replaced.
     if (juicePrevBoatX !== null) {
         const jump = Math.sqrt((boat.x - juicePrevBoatX) * (boat.x - juicePrevBoatX) +
             (boat.y - juicePrevBoatY) * (boat.y - juicePrevBoatY));
-        if (jump > 120) wakeTrail = [];
+        if (jump > 120) {
+            wakeTrail.head = 0;
+            wakeTrail.count = 0;
+        }
     }
     juicePrevBoatX = boat.x;
     juicePrevBoatY = boat.y;
@@ -1637,27 +1799,51 @@ function drawWake() {
         const fy = Math.sin(boat.angle - Math.PI / 2);
         const sternX = boat.x - fx * (boat.height / 2);
         const sternY = boat.y - fy * (boat.height / 2);
-        const last = wakeTrail[wakeTrail.length - 1];
-        if (!last || Math.sqrt((sternX - last.x) * (sternX - last.x) + (sternY - last.y) * (sternY - last.y)) > 6) {
-            wakeTrail.push({ x: sternX, y: sternY, born: now, speed: speed, angle: boat.angle });
+        let hasLast = false;
+        let lastX = 0;
+        let lastY = 0;
+        if (wakeTrail.count > 0) {
+            const lastIdx = (wakeTrail.head + wakeTrail.count - 1) % wakeTrail.capacity;
+            hasLast = true;
+            lastX = wakeTrail.x[lastIdx];
+            lastY = wakeTrail.y[lastIdx];
+        }
+        if (!hasLast || Math.sqrt((sternX - lastX) * (sternX - lastX) + (sternY - lastY) * (sternY - lastY)) > 6) {
+            let idx;
+            if (wakeTrail.count < WAKE_MAX_POINTS) {
+                idx = (wakeTrail.head + wakeTrail.count) % wakeTrail.capacity;
+                wakeTrail.count++;
+            } else {
+                // At the cap the oldest slot is overwritten and the
+                // head advances, so the trail stays a ring.
+                idx = wakeTrail.head;
+                wakeTrail.head = (wakeTrail.head + 1) % wakeTrail.capacity;
+            }
+            wakeTrail.x[idx] = sternX;
+            wakeTrail.y[idx] = sternY;
+            wakeTrail.born[idx] = now;
+            wakeTrail.speed[idx] = speed;
+            wakeTrail.angle[idx] = boat.angle;
         }
     }
-    while (wakeTrail.length > 0 && now - wakeTrail[0].born > WAKE_LIFE_MS) {
-        wakeTrail.shift();
-    }
-    if (wakeTrail.length > 60) {
-        wakeTrail.splice(0, wakeTrail.length - 60);
+    while (wakeTrail.count > 0 && now - wakeTrail.born[wakeTrail.head] > WAKE_LIFE_MS) {
+        wakeTrail.head = (wakeTrail.head + 1) % wakeTrail.capacity;
+        wakeTrail.count--;
     }
 
-    for (let i = 0; i < wakeTrail.length; i++) {
-        const p = wakeTrail[i];
-        const ageFrac = (now - p.born) / WAKE_LIFE_MS;
-        const halfW = 5 + p.speed * 2.5 + ageFrac * 30;
+    for (let k = 0; k < wakeTrail.count; k++) {
+        const idx = (wakeTrail.head + k) % wakeTrail.capacity;
+        const px = wakeTrail.x[idx];
+        const py = wakeTrail.y[idx];
+        const pSpeed = wakeTrail.speed[idx];
+        const pAngle = wakeTrail.angle[idx];
+        const ageFrac = (now - wakeTrail.born[idx]) / WAKE_LIFE_MS;
+        const halfW = 5 + pSpeed * 2.5 + ageFrac * 30;
         ctx.save();
         ctx.globalAlpha = (1 - ageFrac) * 0.34;
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.ellipse(p.x, p.y, halfW, halfW * 0.68, p.angle, 0, 2 * Math.PI);
+        ctx.ellipse(px, py, halfW, halfW * 0.68, pAngle, 0, 2 * Math.PI);
         ctx.fill();
         ctx.restore();
     }
@@ -1667,20 +1853,34 @@ function drawWake() {
 // radius while its stroke fades and thins, then it is dropped.
 function drawRipples() {
     const now = Date.now();
-    rippleRings = rippleRings.filter(r => now - r.born < RIPPLE_LIFE_MS);
-    for (let i = 0; i < rippleRings.length; i++) {
-        const r = rippleRings[i];
-        const ageFrac = (now - r.born) / RIPPLE_LIFE_MS;
-        const radius = 6 + ageFrac * r.maxR;
+    // Expiry removes a slot by swapping the last live slot into its
+    // place, in the store itself: no filtered copy is ever built.
+    let i = 0;
+    while (i < rippleRings.count) {
+        if (now - rippleRings.born[i] >= RIPPLE_LIFE_MS) {
+            const last = rippleRings.count - 1;
+            rippleRings.x[i] = rippleRings.x[last];
+            rippleRings.y[i] = rippleRings.y[last];
+            rippleRings.born[i] = rippleRings.born[last];
+            rippleRings.maxR[i] = rippleRings.maxR[last];
+            rippleRings.rgb[i] = rippleRings.rgb[last];
+            rippleRings.count--;
+        } else {
+            i++;
+        }
+    }
+    for (let j = 0; j < rippleRings.count; j++) {
+        const ageFrac = (now - rippleRings.born[j]) / RIPPLE_LIFE_MS;
+        const radius = 6 + ageFrac * rippleRings.maxR[j];
         ctx.save();
         ctx.globalAlpha = (1 - ageFrac) * 0.75;
-        ctx.strokeStyle = 'rgba(' + r.rgb + ', 1)';
+        ctx.strokeStyle = 'rgba(' + rippleRings.rgb[j] + ', 1)';
         ctx.lineWidth = 2.5 * (1 - ageFrac) + 0.5;
         ctx.beginPath();
-        ctx.arc(r.x, r.y, radius, 0, 2 * Math.PI);
+        ctx.arc(rippleRings.x[j], rippleRings.y[j], radius, 0, 2 * Math.PI);
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(r.x, r.y, radius * 0.62, 0, 2 * Math.PI);
+        ctx.arc(rippleRings.x[j], rippleRings.y[j], radius * 0.62, 0, 2 * Math.PI);
         ctx.globalAlpha = (1 - ageFrac) * 0.45;
         ctx.stroke();
         ctx.restore();
@@ -1690,7 +1890,17 @@ function drawRipples() {
 // Render the latest simulated state. Runs once per animation frame,
 // however many sim steps the accumulator consumed for that frame.
 function render() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // Deep water fills the whole canvas in screen space, so the
+    // area outside the iso diamond is not blank.
+    ctx.fillStyle = '#06222e';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Iso view: fit the diamond, then the toIso matrix. All world
+    // drawing below runs unchanged in world coordinates.
+    ctx.save();
+    ctx.translate(ISO_OFF_X, ISO_OFF_Y);
+    ctx.scale(ISO_SCALE, ISO_SCALE);
+    ctx.transform(1, 0.5, -1, 0.5, 0, 0);
     drawWater();
 
     // Juice layer: event ripples and the wake sit on the water, under
@@ -1699,12 +1909,36 @@ function render() {
     drawRipples();
     drawWake();
 
-    boat.draw();
-
-    // Draw deployed buoys (in world coordinates, not boat coordinates).
-    // Buoy body color reports chain state; draw() picks it per buoy.
+    // Painter order: the boat and the deployed buoys draw far to
+    // near by iso depth, keyed by SubGeo.depthKey(x, y) ascending
+    // (larger x + y sits lower on screen and draws later). Buoy body
+    // color reports chain state; draw() picks it per buoy. The list
+    // lives in the reused drawPool: fill order is boat first, then
+    // buoys in order, and the insertion sort is stable, so equal
+    // keys keep that order, matching the old per-frame list sort.
+    const drawCount = boat.buoys.length + 1;
+    while (drawPool.length < drawCount) drawPool.push({ key: 0, obj: null });
+    drawPool[0].key = SubGeo.depthKey(boat.x, boat.y);
+    drawPool[0].obj = boat;
     for (let i = 0; i < boat.buoys.length; i++) {
-        boat.buoys[i].draw(ctx);
+        drawPool[i + 1].key = SubGeo.depthKey(boat.buoys[i].x, boat.buoys[i].y);
+        drawPool[i + 1].obj = boat.buoys[i];
+    }
+    for (let i = 1; i < drawCount; i++) {
+        const entry = drawPool[i];
+        let j = i - 1;
+        while (j >= 0 && drawPool[j].key > entry.key) {
+            drawPool[j + 1] = drawPool[j];
+            j--;
+        }
+        drawPool[j + 1] = entry;
+    }
+    for (let i = 0; i < drawCount; i++) {
+        if (drawPool[i].obj === boat) {
+            boat.draw();
+        } else {
+            drawPool[i].obj.draw(ctx);
+        }
     }
 
     drawChain(boat.buoys);
@@ -1712,6 +1946,7 @@ function render() {
     drawBearings();
 
     updateChainHud();
+    ctx.restore();
 }
 
 // The render loop: feed the real frame time into the accumulator, run as
@@ -1753,41 +1988,22 @@ function updateJetsFromKeyboard() {
     if (!leftJet || !rightJet) return;
     
     try {
-        let leftJetValue = parseInt(leftJet.value, 10);
-        let rightJetValue = parseInt(rightJet.value, 10);
-        
-        // Handle NaN values
-        if (isNaN(leftJetValue)) leftJetValue = 0;
-        if (isNaN(rightJetValue)) rightJetValue = 0;
-        
-        // Per tuned frame; the caller runs once per sim step, so scale by
-        // the step span to keep the jet ramp rate per second unchanged.
-        const keyboardForce = 3 * SIM_STEP_SCALE; // How much each key press affects jet power
-        
-        // Forward/Backward (W/S)
-        if (keys.w) {
-            leftJetValue = Math.min(100, leftJetValue + keyboardForce);
-            rightJetValue = Math.min(100, rightJetValue + keyboardForce);
-        }
-        if (keys.s) {
-            leftJetValue = Math.max(-100, leftJetValue - keyboardForce);
-            rightJetValue = Math.max(-100, rightJetValue - keyboardForce);
-        }
-        
-        // Turning (A/D)
-        if (keys.a) {
-            leftJetValue = Math.max(-100, leftJetValue - keyboardForce);
-            rightJetValue = Math.min(100, rightJetValue + keyboardForce);
-        }
-        if (keys.d) {
-            leftJetValue = Math.min(100, leftJetValue + keyboardForce);
-            rightJetValue = Math.max(-100, rightJetValue - keyboardForce);
-        }
-        
+        // The one input reader: read the DOM sliders and the keys global,
+        // let the pure input map do the math, write the targets back.
+        // Per tuned frame; the caller runs once per sim step, so pass the
+        // step span to keep the jet ramp rate per second unchanged.
+        const targets = SubGeo.inputTargets(
+            keys,
+            { left: parseInt(leftJet.value, 10), right: parseInt(rightJet.value, 10) },
+            SIM_STEP_SCALE
+        );
+        const leftJetValue = targets.leftTarget;
+        const rightJetValue = targets.rightTarget;
+
         // Update sliders and display
         leftJet.value = leftJetValue;
         rightJet.value = rightJetValue;
-        
+
         const leftDisplay = document.getElementById('leftJetValue');
         const rightDisplay = document.getElementById('rightJetValue');
         if (leftDisplay) leftDisplay.innerText = leftJetValue;

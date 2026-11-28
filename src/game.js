@@ -7,6 +7,11 @@ const ISO_SCALE = 4 / 7;
 const ISO_OFF_X = 2400 / 7;
 const ISO_OFF_Y = 100;
 
+// Perspective toggle (T key): 'iso' or 'top'. Render-only;
+// physics, world coordinates, and sim state are untouched.
+// Top-down maps the 800 by 600 world 1:1 onto the canvas.
+let perspective = 'iso';
+
 const leftJet = document.getElementById('leftJet');
 const rightJet = document.getElementById('rightJet');
 
@@ -158,7 +163,7 @@ function Buoy(x, y) {
         // only the canvas origin for this draw call shifts, and it is
         // restored before the next buoy draws.
         ctx.save();
-        ctx.translate(0, Math.sin(Date.now() / 550 + this.bobPhase) * 3);
+        ctx.translate(0, Math.sin(simTimeMs / 550 + this.bobPhase) * 3);
 
         // Buoy body color reports chain state (Jun 2025 session rendering
         // guidance): orange while the chain is open, green once it is
@@ -296,8 +301,15 @@ let towBuoy = null;
 let towLinkLengths = []; // Segment lengths of the closed chain, captured at hook time
 let ropeLinkLengths = []; // Segment lengths of the closed ring, frozen when settling starts
 const ROPE_ITERATIONS = 3; // Constraint passes per sim step for the rope solver
+// Tow rope passes per sim step. The tow anchor moves every step, so the
+// pull has to propagate around the whole ring before the boat moves
+// again: 3 passes left up to 8.7 percent stretch on randomized tows
+// (U11 measured 4.479 percent worst on seed 20261128), while 16 passes
+// hold every randomized tow at or under the 1.782 percent T8 bound.
+// The settle solve keeps ROPE_ITERATIONS: its ring does not move.
+const TOW_ROPE_ITERATIONS = 16;
 const TOW_SPRING_STIFFNESS = 0.3; // Tow spring on the hooked buoy (ChatGPT breakdown, Jun 2025 session)
-let lastUnhookTime = 0; // Hook detection pauses briefly after an unhook
+let lastUnhookTime = 0; // Sim ms of the last unhook; hook detection pauses 1000 sim ms after it
 let settleCenter = null; // Frozen tidying target for a closed chain
 let settleRadius = 0;
 let prevBoatDistanceToCenter = 0;
@@ -390,6 +402,13 @@ const SIM_STEP_SCALE = SIM_DT * 60; // 0.5: sim steps per tuned 60Hz frame
 const MAX_FRAME_DT = 0.25; // seconds; longer frame gaps are clamped
 const MAX_SIM_STEPS = 32; // per render frame; drops any deeper backlog
 let simAccumulator = 0; // unconsumed frame time, in seconds
+
+// Bob clock in sim time (W2): simulated milliseconds since reset,
+// advanced one SIM_DT step at a time in stepSimulation. Buoy.draw
+// reads this instead of Date.now, so the bob is deterministic in
+// sim time and testable. Milliseconds, so the old Date.now() / 550
+// rate is unchanged and nothing visible moves differently.
+let simTimeMs = 0;
 
 // Juice and feedback state (phase 2, Bar A). Render-only: these values
 // are written and read only inside render() and its draw helpers, and
@@ -505,6 +524,16 @@ function resetGame() {
 
     // Drop any unconsumed frame time so a reset starts the clock clean
     simAccumulator = 0;
+    simTimeMs = 0; // W2: a reset restarts the bob clock with the frame clock
+
+    // Clear the visual stores with the clock restart. A ripple or wake
+    // point born before the reset keeps its old born timestamp, so after
+    // the restart now minus born goes negative and drawRipples computes
+    // a negative radius, which ctx.arc rejects. The store instances are
+    // kept (probes read them across resets): only the counts go to 0.
+    rippleRings.count = 0;
+    wakeTrail.head = 0;
+    wakeTrail.count = 0;
     
     // Reset controls
     if (leftJet && rightJet) {
@@ -522,7 +551,6 @@ function resetGame() {
     keys.s = false;
     keys.d = false;
     
-    console.log("Game reset!");
 }
 
 function circleCenter(buoys) {
@@ -703,7 +731,8 @@ function ensureRopeCapacity(n) {
     ropeCapacity = next;
 }
 
-function solveRopeConstraints(buoys, restLengths, closed, anchor) {
+function solveRopeConstraints(buoys, restLengths, closed, anchor, iterations) {
+    if (iterations === undefined) iterations = ROPE_ITERATIONS;
     const anchorIndex = anchor ? buoys.indexOf(anchor) : -1;
     const n = buoys.length;
     ensureRopeCapacity(n);
@@ -711,7 +740,7 @@ function solveRopeConstraints(buoys, restLengths, closed, anchor) {
         ropePositions[i * 2] = buoys[i].x;
         ropePositions[i * 2 + 1] = buoys[i].y;
     }
-    SubGeo.ropeStepArrays(ropePositions, n, restLengths, closed, anchorIndex, ROPE_ITERATIONS, ropeOut);
+    SubGeo.ropeStepArrays(ropePositions, n, restLengths, closed, anchorIndex, iterations, ropeOut);
     for (let i = 0; i < n; i++) {
         buoys[i].x = ropeOut[i * 2];
         buoys[i].y = ropeOut[i * 2 + 1];
@@ -1161,6 +1190,7 @@ function updateChainHud() {
         text += sep + 'Ring radius: ' + chainRadius(boat.buoys).toFixed(1);
     }
     text += sep + 'Towing: ' + (isTowing ? 'yes' : 'no');
+    text += sep + 'View: ' + (perspective === 'iso' ? 'ISO' : 'TOP');
     if (text !== lastHudText) {
         lastHudText = text;
         chainHud.textContent = text;
@@ -1239,7 +1269,12 @@ function recordPointerAim(event) {
     if (rect.width <= 0 || rect.height <= 0) return;
     const px = (event.clientX - rect.left) * (canvas.width / rect.width);
     const py = (event.clientY - rect.top) * (canvas.height / rect.height);
-    const w = SubGeo.fromIso((px - ISO_OFF_X) / ISO_SCALE, (py - ISO_OFF_Y) / ISO_SCALE);
+    let w;
+    if (perspective === 'iso') {
+        w = SubGeo.fromIso((px - ISO_OFF_X) / ISO_SCALE, (py - ISO_OFF_Y) / ISO_SCALE);
+    } else {
+        w = { x: px, y: py };
+    }
     pointerX = w.x;
     pointerY = w.y;
     pointerAimActive = true;
@@ -1392,6 +1427,7 @@ document.getElementById('rightJet').addEventListener('input', function() {
 function stepSimulation(dtSec) {
     const stepScale = dtSec * 60;
     const dtMs = dtSec * 1000; // simulated milliseconds, for hatch timing
+    simTimeMs += dtMs; // W2: the bob clock advances with the sim, never with wall time
     
     // Update jets from keyboard input (only if keys are pressed)
     if (keys.w || keys.a || keys.s || keys.d) {
@@ -1413,7 +1449,17 @@ function stepSimulation(dtSec) {
         if (chainClosed && !isTowing) {
             if (!settleCenter) {
                 settleCenter = ctr;
-                settleRadius = desiredR;
+                // Frozen target radius is the mean buoy distance from
+                // the frozen center: the circle the ring actually
+                // forms. chainRadius (perimeter over 2pi) is always
+                // smaller than that circle for a polygon, so it
+                // dragged a settled ring inward until thrust balanced
+                // the rope solver (U9 measured 0.003% over 5s).
+                let totalR = 0;
+                for (let i = 0; i < boat.buoys.length; i++) {
+                    totalR += dist(boat.buoys[i], settleCenter);
+                }
+                settleRadius = totalR / boat.buoys.length;
                 // Freeze the ring's segment lengths with the settle
                 // target. The rope solver below holds the ring to these
                 // lengths, never to a live recomputed length, so the
@@ -1489,7 +1535,6 @@ function stepSimulation(dtSec) {
             
             if (distance < threshold) {
                 chainClosed = true;
-                console.log("Chain closed!");
             }
         }
         
@@ -1512,7 +1557,7 @@ function stepSimulation(dtSec) {
         // Skipped for 1s after an unhook (same immunity idea as buoy
         // collisions), otherwise a boat still drifting out re-hooks
         // on the same exit the player just unhooked from.
-        if (chainClosed && !isTowing && boat.buoys.length > 0 && Date.now() - lastUnhookTime > 1000) {
+        if (chainClosed && !isTowing && boat.buoys.length > 0 && simTimeMs - lastUnhookTime > 1000) {
             // Check if boat just exited the circle (was inside, now outside)
             if (wasInsideCircle && !boatIsInsideCircle) {
                 // Find nearest buoy to tow
@@ -1538,7 +1583,6 @@ function stepSimulation(dtSec) {
                     towLinkLengths.push(dist(boat.buoys[i], boat.buoys[(i + 1) % boat.buoys.length]));
                 }
                 settleCenter = null; // Re-freeze at the drop-off point after unhook
-                console.log("Boat exited circle - Started towing!");
             }
         }
         
@@ -1678,9 +1722,9 @@ function stepSimulation(dtSec) {
         const n = boat.buoys.length;
         if (n > 1 && towLinkLengths.length === n) {
             // The tow is the rope solver with the hooked buoy as the
-            // anchor: ROPE_ITERATIONS passes per step at 120 steps per
+            // anchor: TOW_ROPE_ITERATIONS passes per step at 120 steps per
             // second carry the spring's pull around the ring.
-            solveRopeConstraints(boat.buoys, towLinkLengths, true, towBuoy);
+            solveRopeConstraints(boat.buoys, towLinkLengths, true, towBuoy, TOW_ROPE_ITERATIONS);
         }
 
         // Velocity is this step's actual movement, expressed per tuned
@@ -1746,7 +1790,7 @@ function spawnRipple(x, y, maxR, rgb) {
     }
     rippleRings.x[idx] = x;
     rippleRings.y[idx] = y;
-    rippleRings.born[idx] = Date.now();
+    rippleRings.born[idx] = simTimeMs;
     rippleRings.maxR[idx] = maxR;
     rippleRings.rgb[idx] = rgb;
 }
@@ -1777,7 +1821,11 @@ function detectJuiceEvents() {
 // scaled by the speed the boat had when the point was laid, so a fast
 // pass leaves a broad, long trail and a slow drift leaves a faint one.
 function drawWake() {
-    const now = Date.now();
+    // W3: the wake clock is sim time, not wall time. born is stamped
+    // with simTimeMs and expiry compares against simTimeMs, so the
+    // wake is deterministic in sim time and testable. Same 1400ms
+    // life, same emission rule, nothing visible changes.
+    const now = simTimeMs;
     const speed = Math.sqrt(boat.velocityX * boat.velocityX + boat.velocityY * boat.velocityY);
 
     // A teleport (reset) starts a fresh trail instead of streaking the
@@ -1814,9 +1862,10 @@ function drawWake() {
                 idx = (wakeTrail.head + wakeTrail.count) % wakeTrail.capacity;
                 wakeTrail.count++;
             } else {
-                // At the cap the oldest slot is overwritten and the
-                // head advances, so the trail stays a ring.
-                idx = wakeTrail.head;
+                // At the cap the new point goes just past the tail
+                // and the head advances, so the live window stays
+                // a contiguous ring and the newest point is kept.
+                idx = (wakeTrail.head + wakeTrail.count) % wakeTrail.capacity;
                 wakeTrail.head = (wakeTrail.head + 1) % wakeTrail.capacity;
             }
             wakeTrail.x[idx] = sternX;
@@ -1852,7 +1901,7 @@ function drawWake() {
 // Draw the ripple rings: each expands from its spawn point to its max
 // radius while its stroke fades and thins, then it is dropped.
 function drawRipples() {
-    const now = Date.now();
+    const now = simTimeMs;
     // Expiry removes a slot by swapping the last live slot into its
     // place, in the store itself: no filtered copy is ever built.
     let i = 0;
@@ -1896,11 +1945,15 @@ function render() {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     // Iso view: fit the diamond, then the toIso matrix. All world
-    // drawing below runs unchanged in world coordinates.
+    // drawing below runs unchanged in world coordinates. Top-down
+    // uses the identity transform: the 800 by 600 world maps 1:1
+    // onto the canvas, so nothing is applied here.
     ctx.save();
-    ctx.translate(ISO_OFF_X, ISO_OFF_Y);
-    ctx.scale(ISO_SCALE, ISO_SCALE);
-    ctx.transform(1, 0.5, -1, 0.5, 0, 0);
+    if (perspective === 'iso') {
+        ctx.translate(ISO_OFF_X, ISO_OFF_Y);
+        ctx.scale(ISO_SCALE, ISO_SCALE);
+        ctx.transform(1, 0.5, -1, 0.5, 0, 0);
+    }
     drawWater();
 
     // Juice layer: event ripples and the wake sit on the water, under
@@ -2024,8 +2077,7 @@ document.addEventListener('keydown', function(event) {
             isTowing = false;
             towBuoy = null;
             towLinkLengths = [];
-            lastUnhookTime = Date.now();
-            console.log("Unhooked!");
+            lastUnhookTime = simTimeMs;
         } else {
             // Deploy buoy
             boat.deployBuoy();
@@ -2050,6 +2102,10 @@ document.addEventListener('keydown', function(event) {
 
     if (key === 'v') {  // Toggle the mechanical top cover (render only)
         coverOn = !coverOn;
+    }
+
+    if (key === 't') {  // Toggle perspective iso / top-down (render only)
+        perspective = perspective === 'iso' ? 'top' : 'iso';
     }
     
     // WASD controls

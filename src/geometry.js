@@ -12,13 +12,21 @@
         return Math.sqrt(dx * dx + dy * dy);
     }
 
-    // Centroid of the buoys that sit inside bounds {width, height}.
-    // An empty list, or no buoy on screen, falls back to the bounds center.
+    // Least-squares circle center of the buoys that sit inside bounds
+    // {width, height}: the Kasa algebraic fit, mean-subtracted so the
+    // normal equations stay well conditioned on game coordinates.
+    // A plain centroid is wrong here: unevenly spaced buoys on one
+    // circle pull the mean toward the denser side, up to tens of px,
+    // while the fit recovers the true center. An empty list, or no
+    // buoy on screen, falls back to the bounds center. Fewer than 3
+    // in-bounds buoys, or a singular fit (collinear or duplicate
+    // points), fall back to the centroid of the in-bounds buoys.
     function circleCenter(buoys, bounds) {
         if (buoys.length === 0) return { x: bounds.width / 2, y: bounds.height / 2 };
 
         let sumX = 0, sumY = 0;
         let validBuoys = 0;
+        const pts = [];
 
         for (let i = 0; i < buoys.length; i++) {
             if (buoys[i].x >= 0 && buoys[i].x <= bounds.width &&
@@ -26,15 +34,55 @@
                 sumX += buoys[i].x;
                 sumY += buoys[i].y;
                 validBuoys++;
+                pts.push(buoys[i]);
             }
         }
 
         if (validBuoys === 0) return { x: bounds.width / 2, y: bounds.height / 2 };
 
-        return {
-            x: sumX / validBuoys,
-            y: sumY / validBuoys
-        };
+        const centroid = { x: sumX / validBuoys, y: sumY / validBuoys };
+        if (validBuoys < 3) return centroid;
+
+        // Centered Kasa fit: solve for D, E, F in
+        // x^2 + y^2 + D*x + E*y + F = 0 over centered coordinates,
+        // center is (meanX - D/2, meanY - E/2).
+        let sxx = 0, syy = 0, sxy = 0, sxz = 0, syz = 0, sz = 0, sx = 0, sy = 0;
+        for (let i = 0; i < pts.length; i++) {
+            const x = pts[i].x - centroid.x;
+            const y = pts[i].y - centroid.y;
+            const z = x * x + y * y;
+            sx += x; sy += y;
+            sxx += x * x; syy += y * y; sxy += x * y;
+            sxz += x * z; syz += y * z; sz += z;
+        }
+        const n = pts.length;
+        const a = [
+            [sxx, sxy, sx, -sxz],
+            [sxy, syy, sy, -syz],
+            [sx, sy, n, -sz],
+        ];
+        const scale = Math.max(1, sxx + syy);
+        for (let c = 0; c < 3; c++) {
+            let piv = c;
+            for (let r = c + 1; r < 3; r++) {
+                if (Math.abs(a[r][c]) > Math.abs(a[piv][c])) piv = r;
+            }
+            const tmp = a[c]; a[c] = a[piv]; a[piv] = tmp;
+            if (Math.abs(a[c][c]) <= 1e-12 * scale) return centroid;
+            for (let r = c + 1; r < 3; r++) {
+                const f = a[r][c] / a[c][c];
+                for (let k = c; k < 4; k++) a[r][k] -= f * a[c][k];
+            }
+        }
+        const sol = [0, 0, 0];
+        for (let r = 2; r >= 0; r--) {
+            let s = a[r][3];
+            for (let k = r + 1; k < 3; k++) s -= a[r][k] * sol[k];
+            sol[r] = s / a[r][r];
+        }
+        const fit = { x: centroid.x - sol[0] / 2, y: centroid.y - sol[1] / 2 };
+        if (!Number.isFinite(fit.x) || !Number.isFinite(fit.y)) return centroid;
+        return fit;
     }
 
     // Radius of the circle the chain forms: its perimeter divided by 2 * PI.
@@ -397,49 +445,6 @@
         return x + y;
     }
 
-    // Integer iso projection for integer world coordinates: adds and
-    // one arithmetic shift only. sx is exact; sy is (x + y) / 2 with
-    // the shift rounding toward negative infinity, so sy is within
-    // 0.5px of toIso always (exactly equal when x + y is even).
-    function toIsoInt(x, y) {
-        return { sx: x - y, sy: (x + y) >> 1 };
-    }
-
-    // Trig lookup table: sine over one full turn, 3600 entries at
-    // 0.1 degree steps, built once at module load (runtime values,
-    // not source bytes). fastSin and fastCos wrap the angle into
-    // 0 to 2 PI, look up the table, and linearly interpolate between
-    // adjacent entries. The interpolation error bound is the step
-    // squared over 8, about 4e-7, well under the 1e-5 target that
-    // qa/probe-o4.mjs measures.
-    const SIN_TABLE_SIZE = 3600;
-    const SIN_TABLE_STEP = (Math.PI * 2) / SIN_TABLE_SIZE;
-    const SIN_TABLE = [];
-    for (let i = 0; i < SIN_TABLE_SIZE; i++) {
-        SIN_TABLE.push(Math.sin(i * SIN_TABLE_STEP));
-    }
-
-    function sinTableLookup(wrapped) {
-        const scaled = wrapped / SIN_TABLE_STEP;
-        let index = Math.floor(scaled);
-        const frac = scaled - index;
-        if (index >= SIN_TABLE_SIZE) index -= SIN_TABLE_SIZE;
-        const next = index + 1 >= SIN_TABLE_SIZE ? 0 : index + 1;
-        const a = SIN_TABLE[index];
-        return a + (SIN_TABLE[next] - a) * frac;
-    }
-
-    function fastSin(angle) {
-        let wrapped = angle % (Math.PI * 2);
-        if (wrapped < 0) wrapped += Math.PI * 2;
-        return sinTableLookup(wrapped);
-    }
-
-    // Cosine is the same table read a quarter turn ahead.
-    function fastCos(angle) {
-        return fastSin(angle + Math.PI / 2);
-    }
-
     root.SubGeo = {
         dist: dist,
         circleCenter: circleCenter,
@@ -461,8 +466,5 @@
         toIso: toIso,
         fromIso: fromIso,
         depthKey: depthKey,
-        toIsoInt: toIsoInt,
-        fastSin: fastSin,
-        fastCos: fastCos
     };
 })(typeof window !== 'undefined' ? window : globalThis);

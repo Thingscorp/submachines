@@ -158,6 +158,17 @@ function Buoy(x, y) {
     this.draw = function(ctx) {
         // Draw cylindrical buoy with 3D effect
 
+        // Iso: a buoy is a vertical cylinder, so its sprite
+        // stands upright here, not sheared with the ground.
+        // Rebase so world (x, y) lands on its iso screen point.
+        ctx.save();
+        if (perspective === 'iso') {
+            const sx = ISO_OFF_X + ISO_SCALE * (this.x - this.y);
+            const sy = ISO_OFF_Y + ISO_SCALE * 0.5 * (this.x + this.y);
+            ctx.setTransform(ISO_SCALE, 0, 0, ISO_SCALE,
+                sx - this.x * ISO_SCALE, sy - this.y * ISO_SCALE);
+        }
+
         // Bobbing: the whole drawing rides a small sine offset with this
         // buoy's own phase. Draw-only: the simulated x and y never move,
         // only the canvas origin for this draw call shifts, and it is
@@ -909,6 +920,35 @@ draw: function() {
         ctx.save();
         ctx.translate(this.x, this.y);
         const hullBucket = ((Math.round(this.angle / (2 * Math.PI) * 64) % 64) + 64) % 64;
+        // Iso: the sheared sprite is the top face, but it has no
+        // sides, so the boat reads flat. Skirt extrudes the hull
+        // outline straight down on screen (world (H,H) is screen
+        // (0,H) under the iso matrix), drawn under the sprite.
+        if (perspective === 'iso') {
+            const H = 12; // hull side height, world px
+            const rot = hullBucket * (2 * Math.PI) / 64;
+            const cs = Math.cos(rot), sn = Math.sin(rot);
+            const outline = [
+                [-this.width / 2, this.height / 2],
+                [this.width / 2, this.height / 2],
+                [this.width / 2, -this.height / 2 + 20],
+                [0, -this.height / 2],
+                [-this.width / 2, -this.height / 2 + 20]
+            ].map(function(p) {
+                return [p[0] * cs - p[1] * sn, p[0] * sn + p[1] * cs];
+            });
+            ctx.fillStyle = '#8d979e';
+            for (let i = 0; i < outline.length; i++) {
+                const a = outline[i], b = outline[(i + 1) % outline.length];
+                ctx.beginPath();
+                ctx.moveTo(a[0], a[1]);
+                ctx.lineTo(b[0], b[1]);
+                ctx.lineTo(b[0] + H, b[1] + H);
+                ctx.lineTo(a[0] + H, a[1] + H);
+                ctx.closePath();
+                ctx.fill();
+            }
+        }
         ctx.drawImage(boatHullSprite(hullBucket, this.width, this.height), -52, -52);
         ctx.rotate(this.angle);
         // Forward mini-cannon (Jun 2025 boat design): turret at the bow.

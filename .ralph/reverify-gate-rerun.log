@@ -1,0 +1,34 @@
+--- syntax ---
+--- unit ---
+unit: all asserts passed
+--- e2e: deploy, close, tow, unhook ---
+start 400 300
+buoy0 at {"x":400,"y":191.5649868464041}
+wp 1: boat=(489,216) n=2 first-last=65 closed=false
+wp 2: boat=(526,283) n=3 first-last=122 closed=false
+wp 3: boat=(501,365) n=4 first-last=167 closed=false
+wp 4: boat=(469,394) n=5 first-last=192 closed=false
+wp 5: boat=(376,427) n=6 first-last=203 closed=false
+wp 6: boat=(315,391) n=7 first-last=224 closed=false
+wp 7: boat=(282,318) n=8 first-last=183 closed=false
+wp 8: boat=(294,250) n=9 first-last=140 closed=false
+wp 9: boat=(332,188) n=10 first-last=86 closed=false
+return-deploy: n= 11 first-last= 71 closed= false
+precision 0: first-last=28 closed=true
+CLOSED = true n = 12 R = 133.5
+TOWING = true
+TOW DRAG = 86.9 px
+AFTER SPACE: towing = false closed = true
+VERDICT {"closed":true,"towingSeen":true,"dragPx":86.9,"unhooked":true,"exceptions":0}
+lay: deployed spread = 39.9
+lay: idle spread = 34.4 maxOffset = 12.0
+LAY PASS
+cannon: ammo 12 -> 11 inFlight = 1
+CANNON PASS
+swivel: start = {"cannon":0,"boatAngle":0,"active":false} mid = 0.433 settled = {"cannon":1.57037025097918,"target":1.57037025097918,"active":true,"boatAngle":0} shot = {"vx":6.999999364607907,"vy":-0.0029825306197746823} ammo 12 -> 11
+SWIVEL PASS
+refill: after 3 shots ammo = 9
+refill: ammo 9 -> 12 hatch before/while/after = {"open":false,"slide":0} {"open":true,"slide":0.9250583888391238} {"open":false,"slide":0.00006808397146527208}
+REFILL PASS
+E2E PASS
+ALL GATES PASS

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Submachines</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #cce7ff; /* A light blue color for the sky */
+        }
+        canvas {
+            border: 1px solid #000;
+            max-width: 100%;
+            height: auto;
+        }
+        #controlsHint {
+            position: absolute;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-family: sans-serif;
+            font-size: 14px;
+            background: rgba(255, 255, 255, 0.75);
+            padding: 4px 10px;
+            border-radius: 4px;
+            max-width: 96vw;
+            text-align: center;
+        }
+        #chainHud {
+            position: absolute;
+            bottom: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-family: sans-serif;
+            font-size: 14px;
+            background: rgba(255, 255, 255, 0.75);
+            padding: 4px 10px;
+            border-radius: 4px;
+            max-width: 96vw;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <div id="controlsHint">WASD or sliders: jets &nbsp;·&nbsp; Space: deploy buoy to lay the R.O.P.E. / unhook tow &nbsp;·&nbsp; Pointer: aim cannon &nbsp;·&nbsp; F: fire &nbsp;·&nbsp; C: refill hatch &nbsp;·&nbsp; V: boat cover &nbsp;·&nbsp; T: toggle iso/top-down &nbsp;·&nbsp; R: reset</div>
+    <div id="chainHud">R.O.P.E.: OPEN &nbsp;·&nbsp; Buoys: 0 &nbsp;·&nbsp; Towing: no</div>
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    
+    <input type="range" id="leftJet" min="-100" max="100" value="0" style="position: absolute; left: 10%; bottom: 20%; transform: rotate(-90deg) translateX(-50%); transform-origin: center;">
+    <div id="leftJetValue" style="position: absolute; left: 10%; bottom: 10%;">0</div>
+    <input type="range" id="rightJet" min="-100" max="100" value="0" style="position: absolute; right: 10%; bottom: 20%; transform: rotate(-90deg) translateX(-50%); transform-origin: center;">
+    <div id="rightJetValue" style="position: absolute; right: 10%; bottom: 10%;">0</div>
+                 
+    
+
+    <script src="src/geometry.js"></script>
+    <script src="src/game.js"></script>
+</body>
+</html>

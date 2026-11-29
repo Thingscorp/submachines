@@ -1,0 +1,72 @@
+PASS unit.mjs            60ms  unit: all asserts passed
+PASS probe-t1.mjs        45ms  T1 cases: 12/12 pass, 100 percent
+PASS probe-t2.mjs        61ms  T2 verdict: PASS
+PASS probe-t3.mjs        63ms  T3 verdict: PASS (radius spread 0.00%)
+PASS probe-t4.mjs        58ms  T4 verdict: PASS
+PASS probe-t5.mjs        86ms  T5 verdict: PASS (0 to top spread 0.00%, coast spread 0.17%)
+PASS probe-t6.mjs        52ms  T6 verdict: PASS
+PASS probe-t7.mjs        63ms  T7 PASS
+PASS probe-t9.mjs        62ms  T9 verdict: PASS
+PASS probe-t11a.mjs      49ms  T11a verdict: PASS
+TOTAL 605ms, 10/10 pass
+TIGHT stage fast-suite: PASS in 1s
+PASS probe-t8.mjs            7193ms  T8 verdict: PASS
+PASS probe-o1.mjs            1951ms  O1 verdict: PASS
+PASS probe-o5.mjs after      4124ms  O5 verdict: PASS
+PASS probe-o2.mjs            2770ms  O2 verdict: PASS
+PASS probe-o2.mjs after      2758ms  O2 verdict: PASS
+PASS probe-o3.mjs            2751ms  O3 verdict: PASS
+PASS probe-o3.mjs after      2768ms  O3 verdict: PASS
+PASS probe-t11b.mjs          2586ms  T11b verdict: PASS
+PASS probe-t11c.mjs          3992ms  T11c verdict: PASS
+PASS probe-persp-toggle.mjs  2719ms  persp verdict: PASS
+TOTAL 34482ms, 10/10 pass
+TIGHT stage browser-suite: PASS in 35s
+--- syntax ---
+--- unit ---
+unit: all asserts passed
+--- e2e: deploy, close, tow, unhook ---
+start 400 300
+buoy0 at {"x":400,"y":189.98340313052788}
+wp 1: boat=(487,219) n=2 first-last=68 closed=false
+wp 2: boat=(525,280) n=3 first-last=116 closed=false
+wp 3: boat=(508,348) n=4 first-last=162 closed=false
+wp 4: boat=(456,408) n=5 first-last=192 closed=false
+wp 5: boat=(382,424) n=6 first-last=219 closed=false
+wp 6: boat=(318,382) n=7 first-last=212 closed=false
+wp 7: boat=(284,323) n=8 first-last=182 closed=false
+wp 8: boat=(293,252) n=9 first-last=141 closed=false
+wp 9: boat=(348,190) n=10 first-last=79 closed=false
+return-deploy: n= 11 first-last= 82 closed= false
+precision 0: first-last=19 closed=true
+CLOSED = true n = 12 R = 131.7
+TOWING = true
+TOW DRAG = 80.4 px
+AFTER SPACE: towing = false closed = true
+VERDICT {"closed":true,"towingSeen":true,"dragPx":80.4,"unhooked":true,"exceptions":0}
+lay: deployed spread = 39.9
+lay: idle spread = 34.4 maxOffset = 12.0
+LAY PASS
+cannon: ammo 12 -> 11 inFlight = 1
+CANNON PASS
+swivel: start = {"cannon":0,"boatAngle":0,"active":false} mid = 0.433 settled = {"cannon":1.57037025097918,"target":1.57037025097918,"active":true,"boatAngle":0} shot = {"vx":6.999999364607907,"vy":-0.0029825306197746823} ammo 12 -> 11
+SWIVEL PASS
+refill: after 3 shots ammo = 9
+refill: ammo 9 -> 12 hatch before/while/after = {"open":false,"slide":0} {"open":true,"slide":0.9351055377119651} {"open":false,"slide":0.00004420778125508739}
+REFILL PASS
+E2E PASS
+ALL GATES PASS
+TIGHT stage gate: PASS in 52s
+TIGHT total: 88s
+TIGHT PASS
+PASS probe-t10.mjs         104484ms  T10 verdict: PASS
+TOTAL 105374ms, 1/1 pass
+TIGHT OUTER stage t10: PASS in 106s
+O6 size total: 114926 (limit 110000)
+O6 load at start (5m): 3.86
+O6 run 1: sim step 0.0758 ms, sim frame 0.1517 ms, render 2.0150 ms, total 2.1667 ms (buoys 40, bearings in sim 6, towing true, wake after warmup 8, wake at render 6, ripples at render 4, bearings at render 6)
+O6 run 2: sim step 0.0387 ms, sim frame 0.0775 ms, render 5.9246 ms, total 6.0021 ms (buoys 40, bearings in sim 6, towing true, wake after warmup 17, wake at render 1, ripples at render 4, bearings at render 6)
+O6 error: CDP timeout: Runtime.evaluate
+O6 verdict: FAIL
+TIGHT OUTER FAIL: o6
+EXIT=1

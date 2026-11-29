@@ -1,0 +1,171 @@
+FULL RUN seed: default load: 3.47, 3.83, 4.47
+W1 seed: 20261128
+W1 group 1 dragStep: 500/500 pass, max rel err 0.000e+0
+W1 group 2 velocityStep: 500/500 pass, max rel err 0.000e+0
+W1 group 3 buoy compounding: 500/500 pass, max rel err 2.397e-14
+W1 overall max rel err 2.397e-14
+W1 verdict: PASS
+FULL RUN probe probe-water-w1-drag.mjs: PASS in 0s
+W2 setup: deployed buoys = 4
+W2 check 1 formula: T=750.000ms, buoys=4, drawn offsets=[-1.977136, -0.949518, 2.935857, 2.945817], expected=[-1.977136, -0.949518, 2.935857, 2.945817], max abs diff=0.000e+0 (limit 1e-9): PASS
+W2 check 2 phase spread: phases=[0.000, 2.100, 4.200, 6.300], phase steps=[2.100000, 2.100000, 2.100000], max step err vs 2.1=4.441e-16, offset spread=4.922953px, predicted=4.922953px, spread err=0.000e+0 (limits 1e-9, spread over 1px): PASS
+W2 check 3 determinism: paused T before wait=750.000ms, T after 600ms wall=750.000ms, wait delta=0.000000ms, buoy0 offset before=2.935857, after wait=2.935857; advanced 120 sim steps, T=1750.000ms, step delta=1000.000000ms (expected 1000.000ms, err 5.343e-12), drawn vs formula max abs diff=4.441e-16 (limits: wait delta 0, step err 1e-6ms, offset 1e-9): PASS
+W2 check 4 exceptions: 0 (limit 0): PASS
+W2 verdict: PASS
+FULL RUN probe probe-water-w2-bob.mjs: PASS in 5s
+W3 check 1 emission gate: speed 0.3 count=0 after 120 sim steps, speed 0.5 count=5 after 120 more sim steps, simTime=2000.000ms (limits: 0 at 0.3, over 0 at 0.5): PASS
+W3 check 2 life: first point born=8.333ms, snapshot simTime=500.000ms, advanced 109 steps to simTime=1408.333ms (exactly born plus 1400ms, first point still live=true), then 1 step to simTime=1416.667ms (1408.333ms past born), first point live=false, live count=6, latest born=1258.333ms, latest age=158.333ms (limits: gone past 1400ms, a later point live): PASS
+W3 check 3 cap and order: 600 sim steps at speed 3, total emitted=102, max live count seen=34, final live count=15, born range=3633.333ms to 4216.667ms, born strictly increasing head to tail=true (limits: emitted over 60, max count at most 60, increasing): PASS
+W3 check 3b cap overwrite seeded: count before=60, head before=0, oldest born before=250.000ms, newest born before=840.000ms, simTime at seed=1250.000ms, count after one more emission=60, head after=1, oldest born after=260.000ms, newest born after=1291.667ms, simTime after=1291.667ms, oldest before gone=true, born strictly increasing head to tail=true (limits: count exactly 60 both times, head 0 to 1, oldest dropped, newest equals simTime): PASS
+W3 check 4 determinism: paused, count before=60, count after 600ms wall=60, simTime before=1291.667ms, after=1291.667ms, born arrays identical=true (limits: unchanged): PASS
+W3 check 5 exceptions: 0 (limit 0): PASS
+W3 verdict: PASS
+FULL RUN probe probe-water-w3-wake.mjs: PASS in 8s
+W4 check 1 spawn on deploy: buoy count=1, ripple count=1, ripple born simTime=0.000ms, simTime=0.000ms, ripple pos=(400.000, 336.000), buoy pos=(400.000, 336.000), maxR=36, rgb=225, 245, 255 (limits: exactly 1 ring, on the buoy, maxR 36, rgb 225, 245, 255): PASS
+W4 check 2 spawn on hook: count before=1, count after=3, new rings=2, tow ring pos=(400.000, 336.000), maxR=58, rgb=255, 214, 90, boat ring pos=(400.000, 300.000), maxR=46, rgb=255, 214, 90, tow buoy pos=(400.000, 336.000), boat pos=(400.000, 300.000) (limits: exactly 2 new rings, maxR 58 at tow buoy, maxR 46 at boat, rgb 255, 214, 90): PASS
+W4 check 3 life: ring born=0.000ms, after 113 steps simTime=941.667ms (age 941.667ms), live count=1, ring live=true, then driven to simTime=950.000ms (age 950.000ms), live count=0, ring live=false (limits: live just under born plus 950ms, gone at or past it): PASS
+W4 check 4 expand and fade: age=0.000ms, page radius=6.000000, probe radius=6.000000, page alpha=0.750000, probe alpha=0.750000; age=475.000ms, page radius=24.000000, probe radius=24.000000, page alpha=0.375000, probe alpha=0.375000, maxR=36 (limits: page equals probe exactly at both ages, radius up, alpha down): PASS
+W4 check 5 cap: count before=128, count after one more spawn=128, oldest born before=800.000ms, oldest born after=805.000ms, oldest before gone=true, other 127 born values intact=true, new ring born=1500.000ms, simTime after=1500.000ms, new ring maxR=99 (limits: count 128 both times, smallest born dropped, rest intact, new ring born at simTime): PASS
+W4 check 6 determinism: paused, count before=128, count after 600ms wall=128, simTime before=1500.000ms, after=1500.000ms, rings identical=true (limits: unchanged): PASS
+W4 check 7 exceptions: 0 (limit 0): PASS
+W4 verdict: PASS
+FULL RUN probe probe-water-w4-ripples.mjs: PASS in 8s
+U1 seed: 20261128
+U1 cases: 500/500, max vel err 0.000e+0, max pos err 0.000e+0
+U1 verdict: PASS
+FULL RUN probe probe-buoy-u1-deploy.mjs: PASS in 0s
+U2 seed: 20261128
+U2 cases: 500/500, max err 1.421e-13
+U2 verdict: PASS
+FULL RUN probe probe-buoy-u2-spacing.mjs: PASS in 0s
+U3 seed: 20261128
+U3 boat-buoy (mass 4 vs 1): 500 cases (370 closing, 127 separating, 3 degenerate), max momentum rel err 2.118e-16, max restitution abs err 1.776e-15, separating unchanged: yes, degenerate within 1e-9: yes
+U3 buoy-boat (mass 1 vs 4): 500 cases (369 closing, 126 separating, 5 degenerate), max momentum rel err 2.154e-16, max restitution abs err 3.386e-15, separating unchanged: yes, degenerate within 1e-9: yes
+U3 buoy-buoy (mass 1 vs 1): 500 cases (372 closing, 126 separating, 2 degenerate), max momentum rel err 1.998e-16, max restitution abs err 2.498e-15, separating unchanged: yes, degenerate within 1e-9: yes
+U3 verdict: PASS
+FULL RUN probe probe-buoy-u3-collision.mjs: PASS in 0s
+U4 seed: 20261128
+U4 check 1 lay paths: 500 cases, 600 steps each, maxOffset 12.000000000px (limit 12.0px, case 317), closed or towing cases 0, cases moved over 1px 500/500, mean gap spread 27.250px before to 5.775px after
+U4 check 2 clamp exactness: max |offset - 12| 2.309e-14px over 6 over-limit offsets, under-limit unchanged exactly: yes, outward velocity killed with tangential preserved: yes
+U4 verdict: PASS
+FULL RUN probe probe-buoy-u4-layspring.mjs: PASS in 3s
+U5 seed: 20261128
+U5 closed rings: 500 cases, 6 to 40 buoys, max abs err 3.411e-13px (worst case 289), max rel err 4.487e-16
+U5 open chains: 500 cases, 6 to 40 buoys, max abs err 5.684e-14px (worst case 13), max rel err 3.902e-16
+U5 edge cases: 10 cases, max abs err 0.000e+0px (worst none)
+U5 coverage: measured radius 14.477px to 1120.710px (span 1106.233px), buoy counts 6 to 40
+U5 verdict: PASS
+FULL RUN probe probe-buoy-u5-radius.mjs: PASS in 0s
+U6 seed: 20261128
+U6 exact rings: 500 cases, 6 to 40 buoys, max abs err 6.355e-14px (worst case 256), centroid control max err 4.364e+1px
+U6 jittered rings: 500 cases, 6 to 40 buoys, max abs err vs probe Kasa 1.271e-13px (worst case 29), singular refs 0
+U6 edge cases: 9 cases, max abs err 0.000e+0px (worst none)
+U6 coverage: base radius 10.054px to 199.923px (span 189.869px), buoy counts 6 to 40
+U6 verdict: PASS
+FULL RUN probe probe-buoy-u6-center.mjs: PASS in 0s
+U7 seed: 20261128
+U7 floor 30: 500 cases, 2 to 40 buoys, max abs err 5.684e-14px (worst case 40), avg gap 3.437px to 297.586px, floor branch 179, scaled branch 321
+U7 floor 10: 500 cases, 2 to 40 buoys, max abs err 2.842e-14px (worst case 11), avg gap 7.131px to 256.126px, floor branch 85, scaled branch 415
+U7 edge cases: 11 cases, max abs err 0.000e+0px (worst none)
+U7 coverage: avg gap 3.437px to 297.586px (boundary 33.333px), floor branch 264, scaled branch 736, buoy counts 2 to 40
+U7 verdict: PASS
+FULL RUN probe probe-buoy-u7-threshold.mjs: PASS in 0s
+U8 seed: 20261128
+U8 random walks: 500 cases, mismatches 0, closes 21, opens 479, near-boundary skipped 0, buoy counts 3 to 40
+U8 ring arcs: 500 cases, mismatches 0, closes 244, opens 256, near-boundary skipped 0, buoy counts 6 to 40
+U8 game drive: 500 cases, one real sim step each, mismatches 0, close-expected 250, open-expected 250, tows on closing step 0, max first-last gap drift on open cases 0.000e+0px
+U8 hold: 100 open chains x 120 sim steps, false closes 0, tows 0, min final gap to threshold ratio 1.534
+U8 edge cases: 19 cases (12 pure, 7 game guard), mismatches 0
+U8 coverage: buoy counts 3 to 40 (need 3 to 40), game console lines muted 0
+U8 verdict: PASS
+FULL RUN probe probe-buoy-u8-close.mjs: PASS in 1s
+U9 ring 0: n=39, center=(311.1, 137.3), radius=82.5153px, center move=0.000e+0px (0.0000%), radius move=0.000e+0px (0.0000%), drift=0.0000% (limit 0.0000%), frozen target err center=0.000e+0px radius=0.000e+0px (limit 1e-9px), towing=false, closed=true: PASS
+U9 ring 1: n=23, center=(533.7, 279.5), radius=114.7429px, center move=0.000e+0px (0.0000%), radius move=0.000e+0px (0.0000%), drift=0.0000% (limit 0.0000%), frozen target err center=0.000e+0px radius=0.000e+0px (limit 1e-9px), towing=false, closed=true: PASS
+U9 ring 2: n=26, center=(188.3, 142.5), radius=93.7670px, center move=0.000e+0px (0.0000%), radius move=0.000e+0px (0.0000%), drift=0.0000% (limit 0.0000%), frozen target err center=0.000e+0px radius=0.000e+0px (limit 1e-9px), towing=false, closed=true: PASS
+U9 ring 3: n=30, center=(291.2, 342.2), radius=100.5864px, center move=0.000e+0px (0.0000%), radius move=0.000e+0px (0.0000%), drift=0.0000% (limit 0.0000%), frozen target err center=0.000e+0px radius=0.000e+0px (limit 1e-9px), towing=false, closed=true: PASS
+U9 ring 4: n=27, center=(584.5, 229.8), radius=173.5082px, center move=0.000e+0px (0.0000%), radius move=0.000e+0px (0.0000%), drift=0.0000% (limit 0.0000%), frozen target err center=0.000e+0px radius=0.000e+0px (limit 1e-9px), towing=false, closed=true: PASS
+U9 ring 5: n=14, center=(597.9, 138.2), radius=60.8263px, center move=0.000e+0px (0.0000%), radius move=0.000e+0px (0.0000%), drift=0.0000% (limit 0.0000%), frozen target err center=0.000e+0px radius=0.000e+0px (limit 1e-9px), towing=false, closed=true: PASS
+U9 ring 6: n=27, center=(206.1, 412.9), radius=122.8932px, center move=0.000e+0px (0.0000%), radius move=0.000e+0px (0.0000%), drift=0.0000% (limit 0.0000%), frozen target err center=0.000e+0px radius=0.000e+0px (limit 1e-9px), towing=false, closed=true: PASS
+U9 ring 7: n=34, center=(446.3, 253.1), radius=84.6194px, center move=0.000e+0px (0.0000%), radius move=0.000e+0px (0.0000%), drift=0.0000% (limit 0.0000%), frozen target err center=0.000e+0px radius=0.000e+0px (limit 1e-9px), towing=false, closed=true: PASS
+U9 exceptions: 0 (limit 0): PASS
+U9 verdict: seed=20261128, rings=8, steps per ring=600, worst drift=0.0000% on ring -1: PASS
+FULL RUN probe probe-buoy-u9-settle.mjs: PASS in 5s
+U10 seed: 20261128
+U10 irregular rings: 500 rings x 10 points, 5000 checked, mismatches 0, insides 2787, outsides 2213, margin-decided insides 970, skipped on-edge or on-margin 0
+U10 near-convex rings: 500 rings x 10 points, 5000 checked, mismatches 0, insides 2970, outsides 2030, margin-decided insides 884, skipped on-edge or on-margin 0
+U10 margin probes: 500 rings x 8 probes, 4000 checked, mismatches 0, insides 3284, outsides 716, margin-decided insides 1729, near-boundary (44 to 46px) 1295, skipped on-edge or on-margin 0
+U10 edge cases: 25 cases, mismatches 0
+U10 coverage: buoy counts 6 to 40 (need 6 to 40)
+U10 verdict: PASS
+FULL RUN probe probe-buoy-u10-hook.mjs: PASS in 1s
+U11 course 0: n=12, R=91.3px, hook=6, speed=179.2px/s, steps=373, max stretch=0.439% at step 302 (limit 1.782%), drag=315.7px, towing=true, closed=true: PASS
+U11 course 1: n=10, R=84.3px, hook=4, speed=164.1px/s, steps=538, max stretch=0.265% at step 509 (limit 1.782%), drag=275.6px, towing=true, closed=true: PASS
+U11 course 2: n=6, R=104.2px, hook=4, speed=142.9px/s, steps=435, max stretch=0.002% at step 434 (limit 1.782%), drag=123.7px, towing=true, closed=true: PASS
+U11 course 3: n=12, R=114.3px, hook=11, speed=211.9px/s, steps=367, max stretch=0.361% at step 361 (limit 1.782%), drag=133.4px, towing=true, closed=true: PASS
+U11 course 4: n=6, R=139.2px, hook=5, speed=155.1px/s, steps=312, max stretch=0.010% at step 239 (limit 1.782%), drag=90.1px, towing=true, closed=true: PASS
+U11 course 5: n=7, R=132.6px, hook=0, speed=214.4px/s, steps=264, max stretch=0.015% at step 170 (limit 1.782%), drag=325.0px, towing=true, closed=true: PASS
+U11 course 6: n=7, R=132.8px, hook=0, speed=175.6px/s, steps=495, max stretch=0.004% at step 177 (limit 1.782%), drag=67.6px, towing=true, closed=true: PASS
+U11 course 7: n=7, R=121.6px, hook=3, speed=237.8px/s, steps=190, max stretch=0.005% at step 119 (limit 1.782%), drag=125.5px, towing=true, closed=true: PASS
+U11 exceptions: 0 (limit 0): PASS
+U11 verdict: seed=20261128, courses=8, worst stretch=0.439% on course 0 (limit 1.782%): PASS
+FULL RUN probe probe-buoy-u11-tow.mjs: PASS in 5s
+U12 case 0: n=12, R=91.3px, inside registered=true, initial hook=true, unhooked via Space=true, unhook stamp t0=183.33333333333337 (sim now 183.3ms), first hooking exit attempt=60, first hook sim elapsed=1000.0ms (rule over 1000ms, at or under 1034.4ms), wall elapsed during attempts=8ms, towing=true, closed=true: PASS
+U12 case 1: n=9, R=125.1px, inside registered=true, initial hook=true, unhooked via Space=true, unhook stamp t0=166.66666666666669 (sim now 166.7ms), first hooking exit attempt=60, first hook sim elapsed=1000.0ms (rule over 1000ms, at or under 1034.4ms), wall elapsed during attempts=6ms, towing=true, closed=true: PASS
+U12 case 2: n=6, R=84.6px, inside registered=true, initial hook=true, unhooked via Space=true, unhook stamp t0=200.00000000000006 (sim now 200.0ms), first hooking exit attempt=60, first hook sim elapsed=1000.0ms (rule over 1000ms, at or under 1034.4ms), wall elapsed during attempts=5ms, towing=true, closed=true: PASS
+U12 case 3: n=10, R=113.3px, inside registered=true, initial hook=true, unhooked via Space=true, unhook stamp t0=291.6666666666667 (sim now 291.7ms), first hooking exit attempt=61, first hook sim elapsed=1016.7ms (rule over 1000ms, at or under 1034.4ms), wall elapsed during attempts=13ms, towing=true, closed=true: PASS
+U12 case 4: n=9, R=94.6px, inside registered=true, initial hook=true, unhooked via Space=true, unhook stamp t0=216.66666666666674 (sim now 216.7ms), first hooking exit attempt=61, first hook sim elapsed=1016.7ms (rule over 1000ms, at or under 1034.4ms), wall elapsed during attempts=7ms, towing=true, closed=true: PASS
+U12 case 5: n=10, R=111.6px, inside registered=true, initial hook=true, unhooked via Space=true, unhook stamp t0=216.66666666666674 (sim now 216.7ms), first hooking exit attempt=61, first hook sim elapsed=1016.7ms (rule over 1000ms, at or under 1034.4ms), wall elapsed during attempts=18ms, towing=true, closed=true: PASS
+U12 case 6: n=7, R=114.7px, inside registered=true, initial hook=true, unhooked via Space=true, unhook stamp t0=183.33333333333337 (sim now 183.3ms), first hooking exit attempt=60, first hook sim elapsed=1000.0ms (rule over 1000ms, at or under 1034.4ms), wall elapsed during attempts=7ms, towing=true, closed=true: PASS
+U12 case 7: n=9, R=112.0px, inside registered=true, initial hook=true, unhooked via Space=true, unhook stamp t0=225.00000000000009 (sim now 225.0ms), first hooking exit attempt=61, first hook sim elapsed=1016.7ms (rule over 1000ms, at or under 1034.4ms), wall elapsed during attempts=8ms, towing=true, closed=true: PASS
+U12 exceptions: 0 (limit 0): PASS
+U12 verdict: seed=20261128, cases=8, worst first-hook sim elapsed=1016.7ms on case 4 (rule over 1000ms, at or under 1034.4ms): PASS
+FULL RUN probe probe-buoy-u12-unhook.mjs: PASS in 5s
+U13 ring 0: n=39, center=(311.1, 137.3), radius=82.5153px, center move=0.000e+0px (0.0000%), radius move=0.000e+0px (0.0000%), drift=0.0000% (limit 0.0000%), max segment error=0.000e+0px on segment 0 (0.0000% of mean 13.2938px, limit 0.0000%), towing=false, closed=true: PASS
+U13 ring 1: n=23, center=(533.7, 279.5), radius=114.7429px, center move=0.000e+0px (0.0000%), radius move=0.000e+0px (0.0000%), drift=0.0000% (limit 0.0000%), max segment error=0.000e+0px on segment 0 (0.0000% of mean 31.3457px, limit 0.0000%), towing=false, closed=true: PASS
+U13 ring 2: n=26, center=(188.3, 142.5), radius=93.7670px, center move=0.000e+0px (0.0000%), radius move=0.000e+0px (0.0000%), drift=0.0000% (limit 0.0000%), max segment error=0.000e+0px on segment 0 (0.0000% of mean 22.6598px, limit 0.0000%), towing=false, closed=true: PASS
+U13 ring 3: n=30, center=(291.2, 342.2), radius=100.5864px, center move=0.000e+0px (0.0000%), radius move=0.000e+0px (0.0000%), drift=0.0000% (limit 0.0000%), max segment error=0.000e+0px on segment 0 (0.0000% of mean 21.0668px, limit 0.0000%), towing=false, closed=true: PASS
+U13 ring 4: n=27, center=(584.5, 229.8), radius=173.5082px, center move=0.000e+0px (0.0000%), radius move=0.000e+0px (0.0000%), drift=0.0000% (limit 0.0000%), max segment error=0.000e+0px on segment 0 (0.0000% of mean 40.3772px, limit 0.0000%), towing=false, closed=true: PASS
+U13 ring 5: n=14, center=(597.9, 138.2), radius=60.8263px, center move=0.000e+0px (0.0000%), radius move=0.000e+0px (0.0000%), drift=0.0000% (limit 0.0000%), max segment error=0.000e+0px on segment 0 (0.0000% of mean 27.2988px, limit 0.0000%), towing=false, closed=true: PASS
+U13 ring 6: n=27, center=(206.1, 412.9), radius=122.8932px, center move=0.000e+0px (0.0000%), radius move=0.000e+0px (0.0000%), drift=0.0000% (limit 0.0000%), max segment error=0.000e+0px on segment 0 (0.0000% of mean 28.5985px, limit 0.0000%), towing=false, closed=true: PASS
+U13 ring 7: n=34, center=(446.3, 253.1), radius=84.6194px, center move=0.000e+0px (0.0000%), radius move=0.000e+0px (0.0000%), drift=0.0000% (limit 0.0000%), max segment error=0.000e+0px on segment 0 (0.0000% of mean 15.6376px, limit 0.0000%), towing=false, closed=true: PASS
+U13 exceptions: 0 (limit 0): PASS
+U13 verdict: seed=20261128, rings=8, steps per ring=600, worst drift=0.0000% on ring 0, worst segment error=0.0000% on ring 0: PASS
+FULL RUN probe probe-buoy-u13-drift.mjs: PASS in 6s
+U14 course 0: n=12, R=91.3px, hook=6, waypoints=6, speed=175.1px/s, steps=1080, path=1582.4px, maxDrag=155.4px (limit over 50px), endDrag=70.0px, towing=true, closed=true: PASS
+U14 course 1: n=10, R=137.0px, hook=2, waypoints=6, speed=121.3px/s, steps=2164, path=2191.8px, maxDrag=318.9px (limit over 50px), endDrag=184.9px, towing=true, closed=true: PASS
+U14 course 2: n=6, R=101.0px, hook=3, waypoints=5, speed=128.6px/s, steps=1525, path=1637.0px, maxDrag=184.1px (limit over 50px), endDrag=16.0px, towing=true, closed=true: PASS
+U14 course 3: n=10, R=83.4px, hook=0, waypoints=4, speed=168.4px/s, steps=568, path=800.6px, maxDrag=168.0px (limit over 50px), endDrag=102.9px, towing=true, closed=true: PASS
+U14 course 4: n=6, R=101.8px, hook=1, waypoints=4, speed=135.3px/s, steps=1213, path=1370.7px, maxDrag=201.2px (limit over 50px), endDrag=53.9px, towing=true, closed=true: PASS
+U14 course 5: n=11, R=113.0px, hook=0, waypoints=6, speed=144.2px/s, steps=2392, path=2879.1px, maxDrag=277.0px (limit over 50px), endDrag=118.8px, towing=true, closed=true: PASS
+U14 course 6: n=10, R=124.9px, hook=2, waypoints=5, speed=178.6px/s, steps=985, path=1470.2px, maxDrag=145.2px (limit over 50px), endDrag=34.0px, towing=true, closed=true: PASS
+U14 course 7: n=6, R=81.6px, hook=2, waypoints=6, speed=236.8px/s, steps=867, path=1719.3px, maxDrag=396.1px (limit over 50px), endDrag=159.4px, towing=true, closed=true: PASS
+U14 exceptions: 0 (limit 0): PASS
+U14 verdict: seed=20261128, courses=8, worst maxDrag=145.2px on course 6 (limit over 50px): PASS
+FULL RUN probe probe-buoy-u14-drag.mjs: PASS in 6s
+PASS unit.mjs           102ms  unit: all asserts passed
+PASS probe-t1.mjs        53ms  T1 cases: 12/12 pass, 100 percent
+PASS probe-t2.mjs        52ms  T2 verdict: PASS
+PASS probe-t3.mjs        50ms  T3 verdict: PASS (radius spread 0.00%)
+PASS probe-t4.mjs        69ms  T4 verdict: PASS
+PASS probe-t5.mjs        62ms  T5 verdict: PASS (0 to top spread 0.00%, coast spread 0.17%)
+PASS probe-t6.mjs        52ms  T6 verdict: PASS
+PASS probe-t7.mjs        60ms  T7 PASS
+PASS probe-t9.mjs        80ms  T9 verdict: PASS
+PASS probe-t11a.mjs      60ms  T11a verdict: PASS
+TOTAL 642ms, 10/10 pass
+FULL RUN stage fast-suite: PASS in 0s
+PASS probe-t8.mjs            7267ms  T8 verdict: PASS
+PASS probe-o1.mjs            1982ms  O1 verdict: PASS
+PASS probe-o5.mjs after      4063ms  O5 verdict: PASS
+FAIL probe-o6.mjs          128319ms  O6 verdict: FAIL | O6 load at start (5m): 3.90
+PASS probe-o2.mjs            3474ms  O2 verdict: PASS
+FAIL probe-o2.mjs after    120346ms  O2 verdict: FAIL
+PASS probe-o3.mjs            3843ms  O3 verdict: PASS
+PASS probe-o3.mjs after      3504ms  O3 verdict: PASS
+PASS probe-t11b.mjs          2828ms  T11b verdict: PASS
+PASS probe-t11c.mjs          4804ms  T11c verdict: PASS
+PASS probe-persp-toggle.mjs  3089ms  persp verdict: PASS
+TOTAL 284293ms, 9/11 pass
+FULL RUN stage browser-suite: FAIL in 285s (exit 1)
+FULL RUN FAIL: browser-suite
+EXIT=1

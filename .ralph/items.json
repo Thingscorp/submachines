@@ -1,0 +1,310 @@
+{
+  "items": [
+    {
+      "allowed_paths": [
+        "tree/src/geometry.js",
+        "tree/src/game.js",
+        "tree/index.html",
+        "tree/qa/unit.mjs"
+      ],
+      "blocked": false,
+      "category": "refactor",
+      "description": "Extract pure chain math from game.js into src/geometry.js as window.SubGeo: dist, circleCenter, chainRadius, closingThreshold, isInsideChain. No DOM, no game globals. game.js delegates to SubGeo; behavior identical. Load geometry.js via a script tag before game.js.",
+      "id": "geometry-module",
+      "passes": true,
+      "regression_notes": "Re-run if any chain math changes. qa/e2e.mjs reads chainRadius and circleCenter as page globals; keep those names working.",
+      "steps": [
+        "Read the five functions in tree/src/game.js and their call sites",
+        "Write tree/src/geometry.js exposing the same math as pure SubGeo functions (buoys passed in as {x, y} values)",
+        "Add the geometry.js script tag to tree/index.html before game.js",
+        "Rewire game.js call sites to SubGeo; keep thin local aliases only if a test or global reader needs them",
+        "Write tree/qa/unit.mjs: plain node asserts, deterministic cases (regular polygon ring radius, centroid, point inside and outside a square chain, closing threshold floor and scaling)",
+        "Run bash scripts/check.sh, require ALL GATES PASS"
+      ]
+    },
+    {
+      "allowed_paths": [
+        "tree/src/game.js",
+        "tree/qa/e2e.mjs"
+      ],
+      "blocked": false,
+      "category": "feature",
+      "description": "Buoys self-organize while the chain is open, per Russ's Jun 3 2025 spec, without wrecking the sailed path. Each buoy stores its deployed position. While open, a buoy applies a gentle spring that evens its two neighbor gaps toward their mean. No centroid or ring forces while open. Total offset from the deployed position is clamped to 12px. Closed-chain tidying keeps its current frozen-target behavior.",
+      "id": "during-lay-organization",
+      "passes": true,
+      "regression_notes": "Re-run if deploy, thruster, or closing code changes. The clamp is the contract: organization must never move a buoy more than 12px from where the player put it.",
+      "steps": [
+        "Store deployX and deployY on each buoy at deploy time",
+        "In the buoy update, while the chain is open, compute the gap-evening spring from the previous and next buoy (ends use their single neighbor)",
+        "Clamp each buoy's offset from its deployed position to 12px after all forces",
+        "Extend tree/qa/e2e.mjs with a lay-and-idle scenario on a fresh reset: deploy 5 buoys in a line with uneven gaps, idle 3 seconds, assert max offset from deployed position is at most 12px and the gap spread (max minus min) is smaller than at deploy",
+        "Run bash scripts/check.sh, require ALL GATES PASS including the original verdict"
+      ]
+    },
+    {
+      "allowed_paths": [
+        "tree/src/game.js",
+        "tree/qa/shots/"
+      ],
+      "blocked": false,
+      "category": "visual",
+      "description": "Buoys show their thrusters. Each buoy draws a small triangle at its top and bottom (the thruster housings from Russ's sketch). When a thruster force acts on a buoy (gap-evening while open, tidying while closed), draw a short exhaust puff on the firing side that fades within about 200ms. Rendering only, no behavior change.",
+      "id": "thruster-visuals",
+      "passes": true,
+      "regression_notes": "Re-run if buoy drawing or thruster application points change.",
+      "steps": [
+        "Add thruster triangles to the buoy draw code, oriented to the buoy's radial direction",
+        "Track recent thruster activity per buoy (side and timestamp) wherever thruster forces are applied",
+        "Draw fading exhaust puffs for activity within the last 200ms",
+        "Save two screenshots to tree/qa/shots/: one open chain organizing, one closed ring tidying, named thruster-open.png and thruster-closed.png",
+        "Run bash scripts/check.sh, require ALL GATES PASS"
+      ]
+    },
+    {
+      "allowed_paths": [
+        "tree/src/game.js",
+        "tree/index.html"
+      ],
+      "blocked": false,
+      "category": "visual",
+      "description": "Buoy colors report chain state, per the Jun 2025 session rendering guidance: loose buoys orange while the chain is open, all buoys green once the chain is closed, the tow target buoy yellow while towing. Add a HUD line on the page showing chain state (open or closed), buoy count, ring radius when closed, and towing state, updated live. Keep the existing controls hint.",
+      "id": "chain-colors-hud",
+      "passes": true,
+      "regression_notes": "Re-run if buoy state variables or the page layout change.",
+      "steps": [
+        "Pick buoy fill color by state in the buoy draw code: open orange, closed green, towBuoy yellow while towing",
+        "Add a HUD element to tree/index.html under the canvas, styled plainly like the controls hint",
+        "Update the HUD text from the game loop when values change",
+        "Run bash scripts/check.sh, require ALL GATES PASS"
+      ]
+    },
+    {
+      "allowed_paths": [
+        "tree/src/game.js",
+        "tree/index.html",
+        "tree/qa/e2e.mjs"
+      ],
+      "blocked": false,
+      "category": "feature",
+      "description": "The front mini-cannon from Russ's design fires ball bearings. Pressing F fires one bearing from the bow along the boat's heading. A bearing flies straight, max range 420px, then despawns. Ammo starts at 12 and each shot spends one; firing at zero does nothing. The boat draws a glass chamber on deck: a translucent rounded box holding small circles, one per remaining bearing. New state (ammo, bearings) lives in top-level globals like the rest of the game state. Add F to the controls hint.",
+      "id": "cannon-fire",
+      "passes": true,
+      "regression_notes": "Re-run if input handling, boat drawing, or reset changes.",
+      "steps": [
+        "Add ammo and bearings globals, reset in resetGame",
+        "F key handler: spawn a bearing at the bow with heading velocity when ammo is above zero, spend one",
+        "Update and draw bearings each frame; despawn past 420px of travel",
+        "Draw the glass chamber and its bearing circles on the boat deck in the boat draw code",
+        "Add F (fire) to the controls hint in tree/index.html",
+        "Extend tree/qa/e2e.mjs: after reset, read ammo, dispatch an F key press, assert ammo dropped by exactly 1 and a bearing was in flight",
+        "Run bash scripts/check.sh, require ALL GATES PASS"
+      ]
+    },
+    {
+      "allowed_paths": [
+        "tree/src/game.js",
+        "tree/index.html",
+        "tree/qa/e2e.mjs"
+      ],
+      "blocked": false,
+      "category": "feature",
+      "description": "Bearings refill through the garage-door hatch, per Russ's design. Pressing C toggles the hatch: while open and the boat is nearly stopped, one bearing loads every 150ms until ammo is full; the hatch slider visibly slides open on deck and closes when full, when toggled off, or when the boat speeds up. Add C to the controls hint.",
+      "id": "cannon-refill",
+      "passes": true,
+      "regression_notes": "Re-run if cannon-fire state or boat drawing changes. Depends on cannon-fire landing first (queue order).",
+      "steps": [
+        "Add hatch state (open flag, slide amount, load timer) to the globals, reset in resetGame",
+        "C key toggles the hatch; animate the slide amount toward open or closed",
+        "While open and boat speed is low, load one bearing per 150ms up to the 12 max; auto-close at full",
+        "Draw the hatch as a sliding panel on deck in the boat draw code",
+        "Add C (refill hatch) to the controls hint in tree/index.html",
+        "Extend tree/qa/e2e.mjs: fire 3 shots, stop the boat, press C, wait, assert ammo is back to full",
+        "Run bash scripts/check.sh, require ALL GATES PASS"
+      ]
+    },
+    {
+      "allowed_paths": [
+        "tree/src/game.js",
+        "tree/qa/shots/"
+      ],
+      "blocked": false,
+      "category": "visual",
+      "description": "Boat rendering matches the mini battle boat from the Jun 2025 sprite session: white armored hull and deck, the forward mini-cannon visibly mounted at the bow, the glass ammo chamber on deck (already drawn by cannon-fire; keep it integrated, do not duplicate it). Shape and proportions stay the current 66x72 footprint so physics do not change.",
+      "id": "boat-look",
+      "passes": true,
+      "regression_notes": "Re-run if boat dimensions or the chamber drawing change. Depends on cannon-fire for the chamber (queue order).",
+      "steps": [
+        "Rework the boat draw code: white hull, armored deck panels, bow cannon barrel aligned to the heading",
+        "Keep the glass chamber drawing from cannon-fire working with the new deck",
+        "Save screenshots to tree/qa/shots/ at 1440px and 390px viewport widths, named boat-1440.png and boat-390.png",
+        "Run bash scripts/check.sh, require ALL GATES PASS"
+      ]
+    },
+    {
+      "allowed_paths": [
+        "tree/src/game.js",
+        "tree/src/geometry.js",
+        "tree/README.md"
+      ],
+      "blocked": false,
+      "category": "docs",
+      "description": "Remove dead code and document the finished game. Grep for arrangeBuoysInCircle and any other unreferenced function in src; delete only what has zero references, behavior unchanged. Rewrite the README mechanics and controls sections for the final game: jets, deploy, during-lay organization, closing, towing, unhook, cannon and refill, the full controls table, and one line of design origin (the game simulates Russ's submachine boats: RC battle boats that launch self-organizing buoy chains).",
+      "id": "cleanup-and-readme",
+      "passes": true,
+      "regression_notes": "Re-run if any mechanic changes after this item. Deletion rule: zero references, proven by grep output in the progress entry.",
+      "steps": [
+        "Grep src for each function definition and count references; list findings in the progress entry",
+        "Delete only zero-reference functions",
+        "Update tree/README.md mechanics and controls sections to match the shipped behavior exactly",
+        "Run bash scripts/check.sh, require ALL GATES PASS"
+      ]
+    },
+    {
+      "id": "fixed-timestep-core",
+      "category": "physics",
+      "description": "Decouple simulation from render frame rate. Add a fixed timestep accumulator (SIM_DT = 1/120) in tree/src/game.js: each animation frame advances the simulation in fixed steps and renders the latest state. Convert every per-frame physics constant (boat drag, buoy drag, thrust accumulation, velocity clamps, hatch refill timing, exhaust timing) to dt-based rates so behavior is identical at 60Hz and 144Hz. Keep all gameplay behavior otherwise unchanged. Add a frame-rate independence probe to tree/qa/ (scripted run at two throttled frame rates, tow drag distance delta under 10 percent) and wire it into the gate evidence reported by the worker (do not edit scripts/check.sh; the probe runs standalone and its output is quoted in the iteration report).",
+      "allowed_paths": [
+        "tree/src/game.js",
+        "tree/src/geometry.js",
+        "tree/qa/unit.mjs",
+        "tree/qa/e2e.mjs"
+      ],
+      "blocked": false,
+      "passes": true,
+      "regression_notes": "Gate must pass. Probe output quoted in report."
+    },
+    {
+      "id": "boat-dynamics",
+      "category": "physics",
+      "description": "Give the boat real dynamics in tree/src/game.js: thrust acceleration that ramps (jets spool), angular velocity with damping, lateral drift friction so the boat slides slightly in turns then grips, speed-sensitive steering (less twitchy at speed), coast-down from water drag as a dt-based rate. Targets, measured by a QA probe quoted in the report: 0 to top speed in about 1.2s, full coast stop in about 2.5s, no instant direction reversal. Twin jets stay independent (left and right thrust from sliders or WASD) and differential thrust is what turns the boat at low speed. No new controls.",
+      "allowed_paths": [
+        "tree/src/game.js",
+        "tree/qa/unit.mjs",
+        "tree/qa/e2e.mjs"
+      ],
+      "blocked": false,
+      "passes": true,
+      "regression_notes": "Gate must pass. Probe numbers quoted in report."
+    },
+    {
+      "id": "buoy-dynamics-collisions",
+      "category": "physics",
+      "description": "Buoys become physical bodies in tree/src/game.js: each buoy keeps velocity and mass, water drag as a dt-based rate. Boat-buoy contact resolves as a circle impulse collision with restitution about 0.35: the boat knocks a loose buoy and loses a little speed; a buoy in the chain transfers the push into the chain. Buoy-buoy soft separation for loose buoys. Settled contracts hold: buoys hold position while the chain is open (criterion 2, 12px clamp), the frozen settle target (criterion 3). Collisions must never break deploy, close, dive, hook, tow, unhook in the E2E.",
+      "allowed_paths": [
+        "tree/src/game.js",
+        "tree/src/geometry.js",
+        "tree/qa/unit.mjs",
+        "tree/qa/e2e.mjs"
+      ],
+      "blocked": false,
+      "passes": true,
+      "regression_notes": "Gate must pass twice in a row for this item."
+    },
+    {
+      "id": "rope-verlet",
+      "category": "physics",
+      "description": "Rebuild chain forces in tree/src/game.js as a verlet constraint rope: buoys integrate with velocity, link distance constraints between neighbours iterate 3 times per step, the closing ring and the tow emerge from constraints plus the existing hook spring (stiffness 0.3, SubGeo.springDisplacement and linkCorrection stay the pure math, unit tested). Replace per-case chain springs only where the constraint system proves equivalent or better. Hard requirements: criterion 2 (12px during-lay clamp) and criterion 3 (closed ring radius drift under 5 percent over 5 idle seconds) still measured and passing, and the full gate passes two consecutive runs. If both cannot hold, revert and report the measured conflict instead of shipping.",
+      "allowed_paths": [
+        "tree/src/game.js",
+        "tree/src/geometry.js",
+        "tree/qa/unit.mjs",
+        "tree/qa/e2e.mjs"
+      ],
+      "blocked": false,
+      "passes": true,
+      "regression_notes": "Two consecutive gate passes required. Criteria 2 and 3 measurements quoted."
+    },
+    {
+      "id": "juice-and-feedback",
+      "category": "visual",
+      "description": "Add physical feedback visuals in tree/src/game.js, render-only, no physics reads them: a wake trail behind the boat that widens and fades with speed, buoy bobbing (each buoy rides a small sine offset with its own phase, drawn only), expanding ripple rings when a buoy deploys and when the hook engages, and thruster exhaust puffs scaled by actual thrust from the dynamics pass. Keep the sketch look: ribbed buoy bodies, link arms, thruster housings. Screenshots at 1440px and 390px go in the iteration report.",
+      "allowed_paths": [
+        "tree/src/game.js",
+        "tree/index.html"
+      ],
+      "blocked": false,
+      "passes": true,
+      "regression_notes": "Gate must pass. Screenshots inspected by the engine."
+    },
+    {
+      "id": "phase2-final-verification",
+      "category": "verification",
+      "description": "Close phase 2: run the full gate 3 consecutive times, run the frame-rate independence probe, measure criterion 2 and criterion 3, and update tree/README.md so its physics and controls sections describe the shipped game exactly. Produce the phase 2 evidence summary in .ralph/progress.md: gate lines, probe deltas, criteria measurements. No new features in this item; fix only what a failing check exposes, in the smallest change that passes.",
+      "allowed_paths": [
+        "tree/README.md",
+        "tree/src/game.js",
+        "tree/qa/unit.mjs",
+        "tree/qa/e2e.mjs"
+      ],
+      "blocked": false,
+      "passes": true,
+      "regression_notes": "Final item. Evidence summary required in progress.md."
+    },
+    {
+      "id": "cannon-swivel",
+      "category": "concept",
+      "description": "Russ's words, Mini battle boat sprites session: 'the front mini-cannon swivels fully on the front.' Give the cannon in tree/src/game.js an independent angle: it tracks the pointer position over the canvas (twin-stick aim; the pointer aim is an engine ASSUMED default recorded in .ralph/concepts.md, no aim control exists in the transcripts). The barrel draws at its own angle instead of the boat angle, rotates smoothly toward the pointer (fast slew, no instant snap), and F fires the bearing along the cannon angle. Bearings still deplete the glass chamber. Boat steering and physics untouched. Update the README controls section: pointer aims the cannon, F fires.",
+      "allowed_paths": [
+        "tree/src/game.js",
+        "tree/index.html",
+        "tree/README.md",
+        "tree/qa/e2e.mjs"
+      ],
+      "blocked": false,
+      "passes": true,
+      "regression_notes": "Gate must pass. E2E cannon assertions must still hold with aim at the pointer."
+    },
+    {
+      "id": "boat-cover",
+      "category": "concept",
+      "description": "Russ's words, Mini battle boat sprites session: the boat has a mechanical top cover, shown in two sprites with the cover on and removed; the Session 1 blueprint is labelled 'TOP DOWN VIEW (MECHANICAL COVER REMOVED)'. Implement a cover toggle in tree/src/game.js on key V (engine-chosen key, no key exists in the transcripts; record it in the README controls). Cover ON: an armored deck plate draws over the mid-deck (the glass chamber and hatch are covered, the cannon and the rear slider track stay visible, 8 screw heads draw on the plate and hull). Cover OFF (default, current look): chamber, bearings, and hatch visible as today. Draw the blueprint's handle lever as a small deck detail in both states (its function was never stated; visual only, do not invent one). Render-only: physics, ammo, and refill behavior identical in both states.",
+      "allowed_paths": [
+        "tree/src/game.js",
+        "tree/index.html",
+        "tree/README.md"
+      ],
+      "blocked": false,
+      "passes": true,
+      "regression_notes": "Gate must pass. Screenshots of both states inspected by the engine."
+    },
+    {
+      "id": "rope-name",
+      "category": "concept",
+      "description": "Russ's sketch names the chain: 'ROP.E. WILL AUTO CLOSE TO SHAPE A CIRCLE'. Name it in tree/index.html, tree/src/game.js (HUD label only), and tree/README.md: the HUD chain state line reads R.O.P.E. with its state (for example 'R.O.P.E.: OPEN', 'R.O.P.E.: CLOSED', plus the existing radius and towing readouts), the on-screen controls hint mentions laying the R.O.P.E., and the README uses R.O.P.E. for the chain throughout while keeping the word chain where it describes links between buoys. No behavior change.",
+      "allowed_paths": [
+        "tree/src/game.js",
+        "tree/index.html",
+        "tree/README.md"
+      ],
+      "blocked": false,
+      "passes": true,
+      "regression_notes": "Gate must pass. HUD assertions in qa must be updated if they match the old label."
+    },
+    {
+      "id": "rear-slider-motion",
+      "category": "concept",
+      "description": "Russ's words, Mini battle boat sprites session: 'The slider on the back is part of a buoy hooking mechanism that slides back and forth on the track.' In tree/src/game.js, find the stern hooking slider drawing; animate it on its track with the hook state: when the hook engages it slides to the latched end, while towing it sits latched (small working jitter under tow load is allowed), and on unhook it slides back. If no distinct rear hooking slider exists in the drawing (the stern slider panel found in the code is the refill hatch), draw the hooking slider on its own short track at the stern, separate from the hatch, and animate that. Render and animation only: hook detection, towing physics, and refill behavior unchanged. No manual control: no key was ever stated for it.",
+      "allowed_paths": [
+        "tree/src/game.js"
+      ],
+      "blocked": false,
+      "passes": true,
+      "regression_notes": "Gate must pass. Report which case was found (existing slider or newly drawn) with a screenshot."
+    }
+  ],
+  "runtime_contract": {
+    "branch": "ralph/perfect-submachines",
+    "never_push_without_owner_ok": true,
+    "protected_paths": [
+      "scripts/check.sh",
+      ".ralph/plan.md",
+      ".ralph/prompt.md"
+    ],
+    "require_commit": true,
+    "require_one_item_per_iteration": true,
+    "require_progress_append": true,
+    "verification_gates": [
+      "bash scripts/check.sh"
+    ]
+  }
+}

@@ -79,6 +79,80 @@ WATCH (evaluate behind the gate, one per sweep, in this order):
    the slider track is already in the boat rendering. No gap.
 
 Refresh log:
+- 2026-11-28 sweep 284: all four sessions
+  re-read in full in the browser
+  (harness-measured run 02:17 to 02:29 UTC
+  2026-11-29), session 4 loaded fully after
+  repeated upward scrolling (Sep 14 11:19 AM
+  through 8:13 PM, about 10 user turns,
+  Thingscorp hourly website build;
+  Submachines appears only as a project list
+  name and a Drive prototype line, no game
+  content), not sign-in blocked (signed-in
+  profile russfranky, plan Free), no message
+  sent, no settings changed. History searched
+  via ChatGPT global search (Chats tab) for
+  boat, buoy, buoys, submachine,
+  Submachines, rope, slush: no new session
+  about the game (boat 10, buoy 7, buoys 2,
+  submachine 2, Submachines 1, rope 9 with
+  no game hit, slush 2; counts are
+  enumerated Chats-tab listed results this
+  sweep; search indexing noted incomplete,
+  boat missed session 3 and session 4, rope
+  missed all four known sessions,
+  Submachines missed session 3 despite its
+  submachine boats wording; other hits are
+  metaphors, idioms, substrings, or
+  unrelated chats). No new design element
+  and no discrepancy against the
+  implemented list. Items flagged as beyond
+  the checklist are all previously
+  recorded: session 1 green/red-only chain
+  stroke is the implemented drawChain red
+  open stroke with orange loose buoy
+  bodies, console-log state flips are a
+  test aid not the implemented chain-state
+  HUD, and the visible session 1 text does
+  not show the 12px clamp, frozen settle
+  target, top/bottom thrusters, or pasted
+  constants, which live in the attached
+  code the session refers to, not in
+  message text; session 2 cover on/off
+  sprites, cannon swivel wording, and rear
+  slider wording all stand as recorded;
+  session 3 assistant launching bots
+  wording was corrected by Russ to
+  submachine boats, already recorded;
+  session 3 slush purpose stays EXCLUDED;
+  session 4 quality function talk is
+  Thingscorp website quality scoring, not
+  game scoring. Session 1 confirms Space
+  deploy, chain auto close on ends meeting,
+  exit-crossing hook, Space unhook while
+  towing, tow spring 0.3 as a ChatGPT
+  breakdown, and the dip inside a closed
+  ring; no win condition, targets, scoring,
+  or enemies found for the game. Cover
+  variant still sprite only with no gameplay
+  function. Cannon swivel wording stands in
+  session 2 only, in a sprite request, with
+  no independent aim control stated. Rear
+  slider is part of the hooking mechanism,
+  already implemented. Session 4 shows no
+  game mechanics; Submachines appears
+  only as a project list name and a Drive
+  prototype line. Local diff unchanged by
+  this sweep: tow spring present via
+  SubGeo.springDisplacement and
+  SubGeo.linkCorrection, 12px clamp
+  present via LAY_MAX_OFFSET, and the
+  tree carries cover, cannon swivel, and
+  rear slider implementations from the
+  parallel Phase 2 loop, untouched here.
+  Zero new gaps; two-hundred-eighty-third
+  consecutive zero-gap sweep. Convergence
+  already reported, stay silent.
 - 2026-11-28 sweep 283: all four sessions
   re-read in full in the browser
   (harness-measured run 01:17 to 01:29 UTC
